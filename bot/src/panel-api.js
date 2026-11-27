@@ -1,9 +1,7 @@
 // API панели админа (Telegram Mini App).
 // Вход: панель присылает initData от Telegram, мы проверяем подпись токеном бота
 // (так подделать вход нельзя) и что человек — админ.
-import { contentCopy } from './content-copy.js';
-import { isHeld } from './hold.js';
-import { isPayPaused } from './pay.js';
+import { panel2 } from './panel2-api.js';
 import { postDelivery, personLog } from './delivery.js';
 import { cleanVideo } from './video.js';
 import { isAdmin, startContentEdit } from './admin.js';
@@ -81,8 +79,11 @@ export async function handlePanelApi(ctx, request, url) {
   await loadCohorts(ctx.db);
   const path = url.pathname.replace(/^\/api\/panel/, '');
 
-  // новая панель, пока только чтение: посты и тексты по белому списку (без учеников, оплат и ключей)
-  if (path === '/v2' && request.method === 'GET') return json({ ...(await contentCopy(ctx.db, ctx.now)), held: await isHeld(ctx.db), payPaused: await isPayPaused(ctx.db) });
+  // новая панель: свой черновик и публикация (panel2-api.js); общий механизм отмены её не касается
+  if (path === '/v2' || path.startsWith('/v2/')) {
+    const r = await panel2(ctx, request.method, path, request.method === 'POST' ? await request.json().catch(() => ({})) : {}, user);
+    return json(r.body, r.status);
+  }
 
   // файл для поста: загрузить в Telegram и вернуть file_id (пост сохраняется отдельно)
   if (path === '/upload' && request.method === 'POST') {

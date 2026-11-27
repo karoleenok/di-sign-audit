@@ -23,7 +23,7 @@ main{max-width:760px;margin:0 auto;padding:16px 16px 64px}
 .lk{display:block;border:0;background:none;text-align:left;padding:5px 0;min-height:32px;font-size:13px;overflow-wrap:anywhere}
 button.lk{text-decoration:underline;text-underline-offset:3px}
 .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:4px 14px;margin-top:8px}
-.step{padding:10px 0;border-top:1px solid var(--line)}.step:first-child{border-top:0}.step.isoff{color:var(--soft)}
+.step{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:none;border:0;min-height:48px;padding:10px 0;border-top:1px solid var(--line)}.step span{min-width:0;overflow-wrap:anywhere}.step small{display:block;font-size:12px;color:var(--soft)}.step i{font-style:normal;color:var(--soft);font-size:20px}.step:first-child{border-top:0}.step.isoff{color:var(--soft)}
 .todo{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}
 .todo.now{border-color:var(--warn);background:var(--warn-bg)}
 .todo p{margin:6px 0 0}
@@ -37,8 +37,17 @@ dialog::backdrop{background:rgba(44,13,2,.4)}
 .db{padding:14px}.text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
 
 .thumb{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin-top:8px;background:rgba(44,13,2,.07)}
-.thumb:not([src]){height:80px}.big{display:block;max-width:100%;border-radius:12px;margin-bottom:10px}.big:not([src]){display:none}
+.thumb:not([src]){height:80px}.strip{display:flex;gap:8px;overflow-x:auto;margin-bottom:10px}.big{display:block;flex:none;width:120px;height:120px;object-fit:cover;border-radius:12px;background:rgba(44,13,2,.07)}.big:not([src]){display:none}
 .state{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}.state .tag{padding:6px 12px}
+main{padding-bottom:120px}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.btn{border:0;border-radius:14px;background:var(--ink);color:var(--bg);min-height:48px;padding:10px 20px;font-weight:600}
+.df{position:sticky;bottom:0;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px}.df .btn{flex:1}
+textarea,select,dialog input{display:block;width:100%;max-width:none;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px;margin-top:4px;color:var(--ink);font:inherit;font-size:16px}
+textarea{resize:vertical;min-height:160px}select{min-height:44px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two>[hidden]{display:none}
+.warn{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px}.err{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px}
+.was,.will{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;margin:4px 0}.was{background:rgba(44,13,2,.05);color:var(--soft);text-decoration:line-through}.will{background:var(--moss-bg)}
 </style></head><body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog>
 <script>
 // подпись Telegram приходит в адресе после #: сторонние скрипты странице не нужны
@@ -63,12 +72,12 @@ const NAMES = {hello:'Приветствие после /start', payOffer:'Пр�
 const STEP = {consentPd:'Согласие на данные', consentAds:'Согласие на рассылку', askName:'Имя', askContact:'Контакт', askTrack:'Выбор ветки', testOffer:'Предложение пройти аудит', fbOffer:'Отзыв о кабинете'};
 function model(raw){
   const S = Object.fromEntries(raw.settings.map(s => [s.key, s.value]));
-  const posts = raw.posts.map(p => { const m = J(p.media, []); return {id:p.id, kind:p.kind, status:p.status, track:p.track || 'all', day:p.day, time:p.send_time || '11:00', mode:p.mode || 'day', delay:p.delay_min || 0, after:p.after_id, pos:p.pos || 0, run:p.run_at,
+  const posts = raw.posts.map(p => { const m = J(p.media, []); return {sendTime:p.send_time || '', dly:p.delay_min || 0, id:p.id, kind:p.kind, status:p.status, track:p.track || 'all', day:p.day, time:p.send_time || '11:00', mode:p.mode || 'day', delay:p.delay_min || 0, after:p.after_id, pos:p.pos || 0, run:p.run_at,
     title:p.title || '', text:p.text || '', media:m.map(x => x.type), photos:m.filter(x => x.type === 'photo').map(x => x.file_id), b:J(p.buttons, []).flat().map(btnOut)}; });
   const off = J(S['flow:off'], []);
   const repl = Object.entries(S).filter(([k, v]) => k.startsWith('msgx:') && J(v, {}).post).map(([k, v]) => { const key = k.slice(5); return {key, name:NAMES[key] || key, post:J(v, {}).post, off:key.startsWith('sched') && off.includes('sched')}; });
-  const steps = J(S['flow:order'], []).map(k => ({name:STEP[k] || (k.startsWith('post:') ? 'Свой пост' : k), post:k.startsWith('post:') ? +k.slice(5) : null, off:off.includes(k)}));
-  return {at:raw.at, posts, repl, steps, held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
+  const steps = J(S['flow:order'], []).map(k => ({key:k, name:STEP[k] || (k.startsWith('post:') ? 'Свой пост' : k), post:k.startsWith('post:') ? +k.slice(5) : null, off:off.includes(k)}));
+  return {at:raw.at, edit:raw.edit || {}, draft:raw.draft || {posts:{}, msgs:{}}, changes:raw.changes || [], canRevert:raw.canRevert, posts, repl, steps, entry:Object.fromEntries((raw.entry || []).map(x => [x.key, x])), held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
 }
 // проверки считаются по живым постам
 function checks(d){
@@ -115,7 +124,7 @@ function card(p, time){
   const inc = incoming(p.id), flagged = D.todo.some(t => t[0] === 'now' && t[4].includes(p.id));
   return `<div class="row"><div class="time">${esc(time)}</div><div>
   <button class="card" data-post="${p.id}"><b>${esc(title(p))}</b><span class="sub">#${p.id}${media(p) ? ' · '+media(p) : ''}</span>
-  ${p.photos.length ? `<img class="thumb" data-fid="${esc(p.photos[0])}" alt="">` : ''}<span class="tags"><span class="tag ${p.track}">${TR[p.track]}</span>${ST[p.status] ? `<span class="tag off">${ST[p.status]}</span>` : ''}${flagged ? '<span class="tag bad">проверить</span>' : ''}</span></button>
+  ${p.photos.length ? `<img class="thumb" data-fid="${esc(p.photos[0])}" alt="">` : ''}<span class="tags"><span class="tag ${p.track}">${TR[p.track]}</span>${ST[p.status] ? `<span class="tag off">${ST[p.status]}</span>` : ''}${D.draft.posts[p.id] ? '<span class="tag all">есть правка</span>' : ''}${flagged ? '<span class="tag bad">проверить</span>' : ''}</span></button>
   ${p.b.length || inc.length ? `<div class="links">${outgoing(p)}${inc.map(i => i.id ? link(i.id, '← '+i.text) : `<span class="lk">← ${esc(i.text)}</span>`).join('')}</div>` : ''}</div></div>`;
 }
 
@@ -142,7 +151,8 @@ function days(){
   // для списка по дням берём вход в полдень: так видны паузы дня 0
   const noon = Math.floor(D.at/DAY)*DAY + 12*3600 - MSK, items = schedule(noon, V.br);
   const hello = D.repl.find(r => r.key === 'hello');
-  let h = '<h2>Вход</h2><div class="box">' + (hello ? `<div class="step">Приветствие после /start ${link(hello.post, '→ #'+hello.post)}</div>` : '') + D.steps.map(s => `<div class="step${s.off?' isoff':''}">${esc(s.name)}${s.off?' · выключен':''}${s.post?' '+link(s.post,'#'+s.post):''}</div>`).join('') + '</div>';
+  const row = (key, name, off, post) => { const shown = post || (D.entry[key] || {}).post; return `<button class="step${off ? ' isoff' : ''}" ${key.startsWith('post:') ? `data-post="${post}"` : `data-step="${esc(key)}"`}><span>${esc(name)}${off ? ' · выключен' : ''}${shown ? `<small>пост #${shown}</small>` : ''}</span><i aria-hidden="true">›</i></button>`; };
+  let h = '<h2>Вход</h2><div class="sub">Нажмите на строку, чтобы прочитать сообщение.</div><div class="box">' + row('hello', 'Приветствие после /start', false, hello && hello.post) + D.steps.map(s => row(s.key, s.name, s.off, s.post)).join('') + '</div>';
   h += '<h2>Что в какой день</h2><div class="sub">День 0 — день входа. Время московское.</div>' + branchSeg();
   let last = null;
   for (const {p,t,day} of items) {
@@ -170,28 +180,110 @@ function all(){
   return [['active','Включены'],['paused','На паузе'],['draft','Черновики'],['archived','Архив']].map(([s,l]) => { const x = D.posts.filter(p => p.status === s); return `<h2>${l} · ${x.length}</h2>` + x.map(p => card(p, p.kind === 'drip' ? 'д. '+p.day : p.kind === 'date' ? 'дата' : p.kind === 'node' ? 'ответ' : 'бонус')).join(''); }).join('');
 }
 function render(){
-  const keep = scrollY;
+  const keep = scrollY, n = D.changes.length;
   const tabs = [['days','По дням'],['person','По дате входа'],['todo','Доделать · '+D.todo.length],['all','Все посты']];
-  document.getElementById('app').innerHTML = `<main><h1>Таксики: что и когда выходит</h1><div class="sub">Данные на ${new Date(D.at*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})}. Пока только просмотр: бот отсюда не меняется.</div>
-  <div class="state"><span class="tag ${D.held ? 'bad' : 'mat'}">${D.held ? 'Автоотправки остановлены' : 'Автоотправки работают'}</span><span class="tag ${D.payPaused ? 'bad' : 'mat'}">${D.payPaused ? 'Оплата на паузе' : 'Оплата открыта'}</span><button class="chip" data-reload>Обновить</button></div>
-  <nav class="top"><div class="seg">${tabs.map(([v,l]) => `<button data-tab="${v}" aria-pressed="${V.tab===v}">${l}</button>`).join('')}</div></nav>${({days,person,todo,all})[V.tab]()}</main>`;
+  document.getElementById('app').innerHTML = `<main><h1>Таксики: что и когда выходит</h1><div class="sub">Данные на ${new Date(D.at*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})}. Правки идут в черновик. Бот видит их только после «Опубликовать».</div>
+  <div class="state"><span class="tag ${D.held ? 'bad' : 'mat'}">${D.held ? 'Автоотправки остановлены' : 'Автоотправки работают'}</span><span class="tag ${D.payPaused ? 'bad' : 'mat'}">${D.payPaused ? 'Оплата на паузе' : 'Оплата открыта'}</span><button class="chip" data-reload>Обновить</button>${D.canRevert ? '<button class="chip" data-revert>Вернуть как до публикации</button>' : ''}</div>
+  <nav class="top"><div class="seg">${tabs.map(([v,l]) => `<button data-tab="${v}" aria-pressed="${V.tab===v}">${l}</button>`).join('')}</div></nav>${({days,person,todo,all})[V.tab]()}</main>${n ? `<div class="bar"><span>В черновике: ${n}</span><button class="btn" data-review>Проверить и опубликовать</button></div>` : ''}`;
   thumbs(document.getElementById('app'));
   scrollTo(0, keep);
 }
 const dlg = document.getElementById('dlg');
-function open(id){
-  const p = P.get(id); if (!p) return;
-  const inc = incoming(id);
-  dlg.innerHTML = `<div class="dh"><h3 id="dt">#${p.id} · ${esc(KIND[p.kind])}${ST[p.status] ? ' · '+ST[p.status] : ''}</h3><button class="chip" data-close>Закрыть</button></div><div class="db">
-  ${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}<div class="sub">${TR[p.track]}${media(p) ? ' · '+media(p) : ''}${p.kind === 'drip' ? ' · день '+p.day : ''}</div><div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div>
-  ${p.b.length ? `<h2>Кнопки</h2><div class="links">${outgoing(p)}</div>` : ''}${inc.length ? `<h2>Сюда ведут</h2><div class="links">${inc.map(i => i.id ? link(i.id, i.text) : `<span class="lk">${esc(i.text)}</span>`).join('')}</div>` : ''}</div>`;
+let DIRTY = false;
+const field = (label, id, html) => `<label for="${id}">${label}</label>${html}`;
+const area = (md, lock) => lock ? `<div class="text">${esc(md) || '<span class="sub">без текста</span>'}</div><p class="warn">${esc(lock)}</p>`
+  : field('Текст', 'fText', `<textarea id="fText" rows="10">\n${esc(md)}</textarea>`) + '<div class="sub">**жирный** · __курсив__ · ~~зачёркнутый~~ · ||спойлер|| · &lt;цитата&gt;…&lt;/цитата&gt; · [слово](https://ссылка)</div>' + (/\{[^{}\n]{1,16} \d+\}/.test(md) ? '<div class="sub">{😀 1} — премиум-эмодзи. Можно переставить или удалить целиком; скобки и номер не меняйте.</div>' : '');
+function sheet(head, body, foot){
+  DIRTY = false;
+  dlg.innerHTML = `<div class="dh"><h3 id="dt">${esc(head)}</h3><button class="chip" data-close>Закрыть</button></div><div class="db">${body}<p class="err" id="err" role="alert" hidden></p></div>${foot ? `<div class="df">${foot}</div>` : ''}`;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; thumbs(dlg);
 }
+function openStep(key){
+  const m = D.entry[key]; if (!m) return;
+  const s = D.steps.find(x => x.key === key), p = m.post && P.get(m.post), instead = p && p.status !== 'archived';
+  const md = D.draft.msgs[key] ?? m.md;
+  sheet((key === 'hello' ? 'Приветствие после /start' : (s && s.name) || m.title) + (s && s.off ? ' · выключен' : ''),
+    (instead ? `<p class="warn">Сейчас вместо этого сообщения уходит пост. Чтобы изменить то, что видит человек, откройте пост.</p><div class="links">${link(p.id, '#' + p.id + ' ' + title(p) + ' ›')}</div><h2>Стандартный текст (сейчас не уходит)</h2>` : '') + area(md, m.lock),
+    m.lock ? '' : `<button class="btn" data-save-msg="${esc(key)}">В черновик</button>`);
+}
+function open(id){
+  const p = P.get(id); if (!p) return;
+  const inc = incoming(id), info = D.edit[id] || {}, set = D.draft.posts[id] || {}, arch = p.status === 'archived';
+  const now = {title:set.title !== undefined ? set.title || '' : p.title, day:set.day ?? p.day, time:set.send_time ?? p.sendTime, delay:set.delay_min ?? p.dly, status:set.status ?? p.status};
+  const md = set.md ?? info.md ?? '';
+  const timed = p.kind === 'drip' && p.mode === 'day';
+  let h = p.photos.length ? `<div class="strip">${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}</div>` : '';
+  h += `<div class="sub">${TR[p.track]}${media(p) ? ' · ' + media(p) : ''} · картинки и кнопки пока меняются в старой панели</div>`;
+  if (arch) h += `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div><p class="warn">Пост в архиве: здесь он только для просмотра.</p>`;
+  else {
+    if (D.repl.some(r => r.post === id) && p.status !== 'active') h += '<p class="warn">Этот пост уходит вместо служебного сообщения, даже когда он на паузе.</p>';
+    h += field('Название для списка (люди не видят)', 'fTitle', `<input id="fTitle" maxlength="80" value="${esc(now.title)}">`) + area(md, info.lock);
+    if (timed) h += `<div class="two">${field('День (0 — день входа)', 'fDay', `<input id="fDay" type="number" inputmode="numeric" min="0" max="365" value="${now.day}">`)}
+      <div id="atTime">${field('Время по Москве', 'fTime', `<input id="fTime" type="time" value="${esc(now.time || '11:00')}">`)}</div>
+      <div id="atDelay">${field('Через сколько минут', 'fDelay', `<input id="fDelay" type="number" inputmode="numeric" min="0" value="${now.delay}">`)}</div></div>`;
+    else if (p.kind === 'drip' || p.kind === 'date') h += '<div class="sub">Время этого поста пока меняется в старой панели.</div>';
+    h += field('Состояние', 'fStatus', `<select id="fStatus">${p.status === 'draft' ? `<option value="draft">черновик</option>` : ''}<option value="active">включён</option><option value="paused">на паузе</option></select>`);
+  }
+  if (p.b.length) h += `<h2>Кнопки</h2><div class="links">${outgoing(p)}</div>`;
+  if (inc.length) h += `<h2>Сюда ведут</h2><div class="links">${inc.map(i => i.id ? link(i.id, i.text) : `<span class="lk">${esc(i.text)}</span>`).join('')}</div>`;
+  sheet(`#${p.id} · ${KIND[p.kind]}${ST[p.status] ? ' · ' + ST[p.status] : ''}`, h, arch ? '' : `<button class="btn" data-save="${id}">В черновик</button>`);
+  const st = dlg.querySelector('#fStatus'); if (st) st.value = now.status;
+  dayMode();
+}
+function dayMode(){
+  const d = dlg.querySelector('#fDay'); if (!d) return;
+  dlg.querySelector('#atTime').hidden = d.value === '0'; dlg.querySelector('#atDelay').hidden = d.value !== '0';
+}
+function review(msg){
+  const h = D.changes.map(c => `<section class="todo${c.stale ? ' now' : ''}"><h3>${esc(c.name)}</h3>${c.stale ? '<p><b>Изменили в другом месте. Уберите и сделайте заново.</b></p>' : ''}${c.rows.map(r => `<p class="sub">${esc(r[0])}</p><p class="was">${esc(r[1])}</p><p class="will">${esc(r[2])}</p>`).join('')}<div class="chips"><button class="chip" ${c.key ? `data-drop-key="${esc(c.key)}"` : `data-drop="${c.id}"`}>Убрать эту правку</button></div></section>`).join('');
+  sheet('Что изменится', (D.held ? '<div class="sub">Автоотправки остановлены: после публикации сами посты не уйдут.</div>' : '<p class="warn">Автоотправки работают. Если меняете день, время или включаете пост, он может сразу уйти тем, у кого срок уже прошёл.</p>') + (h || '<p>Черновик пуст.</p>'),
+    h ? '<button class="btn" data-publish>Опубликовать</button>' : '');
+  if (msg) fail(msg);
+}
+function fail(t){ const e = dlg.querySelector('#err'); if (e) { e.textContent = t; e.hidden = false; e.scrollIntoView({block:'nearest'}); } else alert(t); }
+let BUSY = false;
+async function send(path, body){
+  if (BUSY) return false; BUSY = true;
+  try {
+    const r = await fetch('/api/panel/v2/' + path, {method:'POST', headers:{'x-init-data':INIT, 'content-type':'application/json'}, body:JSON.stringify(body)});
+    const o = await r.json();
+    if (!r.ok) { fail(o.error || 'Не получилось'); return false; }
+    return true;
+  } catch (e) { fail('Нет связи с сервером. Ничего не потеряно, попробуйте ещё раз.'); return false; }
+  finally { BUSY = false; }
+}
+async function after(){ DIRTY = false; await load(); }
+function close(){
+  const b = dlg.querySelector('[data-close]');
+  if (DIRTY && b && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Закрыть без сохранения'; return; }
+  DIRTY = false; dlg.close();
+}
+async function act(b){
+  const v = id => { const e = dlg.querySelector('#' + id); return e ? e.value : undefined; };
+  if (b.dataset.save) {
+    const day = v('fDay');
+    const body = {id:+b.dataset.save, title:v('fTitle'), md:v('fText'), status:v('fStatus')};
+    if (day !== undefined) { body.day = day === '' ? -1 : +day; if (day === '0') body.delay = +v('fDelay'); else body.time = v('fTime'); }
+    if (await send('draft', body)) { await after(); dlg.close(); }
+  } else if (b.dataset.saveMsg) { if (await send('draft', {key:b.dataset.saveMsg, md:v('fText')})) { await after(); dlg.close(); } }
+  else if (b.dataset.drop) { if (await send('discard', {id:+b.dataset.drop})) { await after(); review(); } }
+  else if (b.dataset.dropKey) { if (await send('discard', {key:b.dataset.dropKey})) { await after(); review(); } }
+  else if (b.dataset.publish !== undefined) { if (await send('publish', {})) { await after(); sheet('Опубликовано', '<p>Бот уже использует новые версии. Если ошиблись, нажмите вверху «Вернуть как до публикации».</p>', ''); } }
+  else if (b.dataset.revert !== undefined) {
+    if (b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Точно вернуть? Нажмите ещё раз'; return; }
+    if (await send('revert', {})) await after();
+  }
+}
+dlg.addEventListener('input', () => { DIRTY = true; dayMode(); });
+dlg.addEventListener('cancel', e => { if (DIRTY) { e.preventDefault(); close(); } });
 document.addEventListener('click', e => {
-  if (e.target === dlg) return dlg.close();
+  if (e.target === dlg) { if (!DIRTY) dlg.close(); return; }
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.close !== undefined) dlg.close();
+  if (b.dataset.close !== undefined) close();
+  else if (b.dataset.review !== undefined) review();
+  else if (['save', 'saveMsg', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
   else if (b.dataset.post) open(+b.dataset.post);
+  else if (b.dataset.step) openStep(b.dataset.step);
   else if (b.dataset.tab) { V.tab = b.dataset.tab; render(); scrollTo(0,0); }
   else if (b.dataset.br) { V.br = b.dataset.br; render(); }
   else if (b.dataset.reload !== undefined) load();
