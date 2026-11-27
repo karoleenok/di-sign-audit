@@ -6,10 +6,11 @@ import { isPayPaused } from './pay.js';
 import { FLOW_STEPS } from './users.js';
 import { loadMsgs, msgInfo } from './msgs.js';
 import { snapPost } from './posts.js';
+import { cleanButtons } from './panel-api.js';
 import { toMarkup, fromMarkup, lockReason } from './fmt2.js';
 
 const ENTRY = ['hello', ...FLOW_STEPS, 'schedCourse', 'schedMat'];
-const COLS = ['title', 'text', 'entities', 'day', 'send_time', 'delay_min', 'status'];
+const COLS = ['title', 'text', 'entities', 'day', 'send_time', 'delay_min', 'status', 'buttons', 'once'];
 const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const same = (a, b) => (a ?? null) === (b ?? null);
 const fail = (error, status = 400) => ({ status, body: { error } });
@@ -17,11 +18,46 @@ const ok = (body = { ok: true }) => ({ status: 200, body });
 
 async function getSetting(db, key, d) { const r = await db.first(`SELECT value FROM settings WHERE key = ?`, [key]); return r ? J(r.value, d) : d; }
 async function putSetting(db, key, value) { await db.run(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [key, JSON.stringify(value)]); }
-const loadDraft = (db) => getSetting(db, 'v2:draft', { posts: {}, msgs: {} });
+const loadDraft = async (db) => ({ links: {}, ...(await getSetting(db, 'v2:draft', { posts: {}, msgs: {} })) });
 async function saveDraft(db, d) {
-  if (!Object.keys(d.posts).length && !Object.keys(d.msgs).length) return db.run(`DELETE FROM settings WHERE key = 'v2:draft'`);
+  if (![d.posts, d.msgs, d.links].some((x) => Object.keys(x).length)) return db.run(`DELETE FROM settings WHERE key = 'v2:draft'`);
   return putSetting(db, 'v2:draft', d);
 }
+
+// ---------- кнопки ----------
+const stable = (v) => (Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v));
+const kindOf = (b) => stable({ ...b, text: undefined });
+const NEW_KINDS = ['url', 'go', 'doc', 'pay', 'lead'];
+// Уже стоящие кнопки (файл, видео, развилка и т.п.) переносим как есть, меняется только надпись.
+// Новыми можно добавить только пост, ссылку, документ, оплату и заявку.
+async function buildRows(ctx, input, old, selfId) {
+  if (!Array.isArray(input) || input.length > 10) return { error: 'Рядов кнопок не больше 10' };
+  const known = new Map(old.flat().map((b) => [kindOf(b), b]));
+  const rows = [];
+  for (const row of input) {
+    if (!Array.isArray(row) || row.length > 4) return { error: 'В одном ряду не больше 4 кнопок' };
+    const out = [];
+    for (const b of row) {
+      const text = String((b && b.text) || '').trim().slice(0, 60);
+      if (!text) return { error: 'У кнопки нет текста' };
+      const was = known.get(kindOf(b));
+      if (was) { out.push({ ...was, text }); continue; }
+      const keys = Object.keys(b).filter((k) => k !== 'text');
+      if (keys.length !== 1 || !NEW_KINDS.includes(keys[0])) return { error: `Выберите, что делает кнопка «${text}»` };
+      const r = await cleanButtons(ctx, [[{ ...b, text }]], selfId);
+      if (r.error) return { error: r.error };
+      out.push(...(r.rows[0] || []));
+    }
+    if (out.length) rows.push(out);
+  }
+  return { rows };
+}
+const DOC_NAMES = { policy: 'политика', consent: 'согласие', offer: 'оферта' };
+function describe(rows) {
+  const what = (b) => (b.go ? `пост #${b.go}` : b.pay ? 'оплата' : b.lead ? 'заявка' : b.fb ? 'отзыв' : b.app ? 'мини-приложение' : b.video ? 'видеоурок' : b.file ? 'файл' : b.doc ? DOC_NAMES[b.doc] || 'документ' : b.url);
+  return rows.map((r) => r.map((b) => `«${b.text}» → ${what(b)}`).join('   |   ')).join('\n') || '—';
+}
+const rawSetting = async (db, key) => { const r = await db.first(`SELECT value FROM settings WHERE key = ?`, [key]); return r ? r.value : null; };
 
 async function msgNow(ctx, key) {
   const raw = await ctx.db.first(`SELECT value FROM settings WHERE key = ?`, ['msg:' + key]);
@@ -42,7 +78,7 @@ async function state(ctx) {
   const entry = [];
   for (const key of ENTRY) {
     const m = await msgNow(ctx, key);
-    entry.push({ key, title: m.title, text: m.text, md: toMarkup(m.text, m.entities), lock: lockReason(m.text, m.entities), post: (ctx._msgx && ctx._msgx[key] && ctx._msgx[key].post) || null });
+    entry.push({ key, links: J(await rawSetting(ctx.db, 'msgx:' + key), {}).links || [], title: m.title, text: m.text, md: toMarkup(m.text, m.entities), lock: lockReason(m.text, m.entities), post: (ctx._msgx && ctx._msgx[key] && ctx._msgx[key].post) || null });
   }
   const changes = [];
   const STATUS = { active: 'включён', paused: 'пауза', draft: 'черновик', archived: 'архив' };
@@ -56,13 +92,21 @@ async function state(ctx) {
     if (['day', 'send_time', 'delay_min'].some((k) => k in c.set)) rows.push(['Когда', when(c.base), when({ ...c.base, ...c.set })]);
     if ('status' in c.set) rows.push(['Состояние', STATUS[c.base.status] || c.base.status, STATUS[c.set.status] || c.set.status]);
     const stale = !p || Object.keys(c.set).some((k) => !same(p[k], c.base[k]));
+    if ('buttons' in c.set) rows.push(['Кнопки', describe(J(c.base.buttons, [])), describe(J(c.set.buttons, []))]);
+    if ('once' in c.set) rows.push(['После нажатия', c.base.once ? 'остаётся только выбранная' : 'кнопки остаются', c.set.once ? 'остаётся только выбранная' : 'кнопки остаются']);
     changes.push({ id: +id, name: `#${id} ${name}`, rows, stale });
   }
-  for (const [key, c] of Object.entries(draft.msgs)) {
-    const m = await msgNow(ctx, key);
-    changes.push({ key, name: m.title, rows: [['Текст', c.before, c.md]], stale: m.raw !== c.base });
+  for (const key of new Set([...Object.keys(draft.msgs), ...Object.keys(draft.links)])) {
+    const m = await msgNow(ctx, key), t = draft.msgs[key], l = draft.links[key];
+    const rows = [];
+    if (t) rows.push(['Текст', t.before, t.md]);
+    if (l) rows.push(['Кнопки под сообщением', describe(J(l.base, {}).links || []), describe(l.rows)]);
+    const stale = (!!t && m.raw !== t.base) || (!!l && (await rawSetting(ctx.db, 'msgx:' + key)) !== l.base);
+    changes.push({ key, name: m.title, rows, stale });
   }
-  return { ...copy, edit, entry, draft: { posts: Object.fromEntries(Object.entries(draft.posts).map(([id, c]) => [id, { ...c.set, md: toMarkup(c.set.text ?? c.base.text, J(c.set.entities ?? c.base.entities, [])) }])), msgs: Object.fromEntries(Object.entries(draft.msgs).map(([k, c]) => [k, c.md])) },
+  const docs = (await ctx.db.all(`SELECT key FROM settings WHERE key IN ('doc:policy', 'doc:consent', 'doc:offer') AND value NOT IN ('', '""')`)).map((r) => r.key.slice(4));
+  return { ...copy, edit, entry, draft: { posts: Object.fromEntries(Object.entries(draft.posts).map(([id, c]) => [id, { ...c.set, md: toMarkup(c.set.text ?? c.base.text, J(c.set.entities ?? c.base.entities, [])) }])), msgs: Object.fromEntries(Object.entries(draft.msgs).map(([k, c]) => [k, c.md])), links: Object.fromEntries(Object.entries(draft.links).map(([k, c]) => [k, c.rows])) },
+    docs,
     changes, canRevert: !!(await ctx.db.first(`SELECT 1 AS x FROM settings WHERE key = 'v2:last'`)), held: await isHeld(ctx.db), payPaused: await isPayPaused(ctx.db) };
 }
 
@@ -111,6 +155,16 @@ async function draftPost(ctx, body) {
     if (p.kind === 'date' && !p.run_at) return fail('Сначала задайте дату в старой панели');
     if (!p.fork && !(next.text || '').trim() && !J(p.media, []).length) return fail('Пустой пост включить нельзя');
   }
+  if (body.rows !== undefined) {
+    const old = J(base.buttons, []);
+    if (p.fork) { if (stable(body.rows) !== stable(old)) return fail('Это развилка по веткам: кнопки меняются в старой панели'); }
+    else {
+      const r = await buildRows(ctx, body.rows, [...old, ...J(next.buttons, [])], id);
+      if (r.error) return fail(r.error);
+      next.buttons = stable(r.rows) === stable(old) ? base.buttons : r.rows.length ? JSON.stringify(r.rows) : null;
+    }
+  }
+  if (body.once !== undefined) next.once = !!body.once === !!base.once ? base.once : body.once ? 1 : 0;
   const set = Object.fromEntries(COLS.filter((c) => !same(next[c], base[c])).map((c) => [c, next[c]]));
   if (Object.keys(set).length) draft.posts[id] = { set, base };
   else delete draft.posts[id];
@@ -122,16 +176,27 @@ async function draftMsg(ctx, body) {
   const key = String(body.key || '');
   if (!ENTRY.includes(key)) return fail('Этот текст здесь не меняется');
   const m = await msgNow(ctx, key);
-  const lock = lockReason(m.text, m.entities);
-  if (lock) return fail(lock);
-  const md = String(body.md ?? '');
-  if (!md.trim()) return fail('Сообщение не может быть пустым');
-  if (fromMarkup(md, m.text, m.entities).text.length > 4000) return fail('Слишком длинно для Telegram');
   const draft = await loadDraft(ctx.db);
-  const prev = draft.msgs[key];
-  const before = prev ? prev.before : toMarkup(m.text, m.entities);
-  if (md === before) delete draft.msgs[key];
-  else draft.msgs[key] = { md, before, base: prev ? prev.base : m.raw };
+  if (body.md !== undefined) {
+    const lock = lockReason(m.text, m.entities);
+    if (lock) return fail(lock);
+    const md = String(body.md);
+    if (!md.trim()) return fail('Сообщение не может быть пустым');
+    if (fromMarkup(md, m.text, m.entities).text.length > 4000) return fail('Слишком длинно для Telegram');
+    const prev = draft.msgs[key];
+    const before = prev ? prev.before : toMarkup(m.text, m.entities);
+    if (md === before) delete draft.msgs[key];
+    else draft.msgs[key] = { md, before, base: prev ? prev.base : m.raw };
+  }
+  if (body.rows !== undefined) {
+    const prev = draft.links[key];
+    const base = prev ? prev.base : await rawSetting(ctx.db, 'msgx:' + key);
+    const old = J(base, {}).links || [];
+    const r = await buildRows(ctx, body.rows, [...old, ...(prev ? prev.rows : [])], 0);
+    if (r.error) return fail(r.error);
+    if (stable(r.rows) === stable(old)) delete draft.links[key];
+    else draft.links[key] = { rows: r.rows, base };
+  }
   await saveDraft(ctx.db, draft);
   return ok();
 }
@@ -154,7 +219,7 @@ async function publish(ctx, user) {
   const raw = ctx.db._raw;
   if (!raw) return fail('Публикация здесь недоступна');
   const draft = await loadDraft(ctx.db);
-  const n = Object.keys(draft.posts).length + Object.keys(draft.msgs).length;
+  const n = Object.keys(draft.posts).length + new Set([...Object.keys(draft.msgs), ...Object.keys(draft.links)]).size;
   if (!n) return fail('Нечего публиковать');
   const msgs = {};
   for (const [key, c] of Object.entries(draft.msgs)) {
@@ -167,13 +232,20 @@ async function publish(ctx, user) {
     const stale = [];
     for (const [id, c] of Object.entries(draft.posts)) { const p = postRow(raw, +id); if (!p || Object.keys(c.set).some((k) => !same(p[k], c.base[k]))) stale.push('#' + id); }
     for (const [key, c] of Object.entries(msgs)) if (val(raw, 'msg:' + key) !== c.base) stale.push((msgInfo(key) || {}).title || key);
-    if (stale.length) return { abort: true, stale };
-    const last = { at: ctx.now, posts: {}, msgs: {} };
+    for (const [key, c] of Object.entries(draft.links)) if (val(raw, 'msgx:' + key) !== c.base) stale.push((msgInfo(key) || {}).title || key);
+    if (stale.length) return { abort: true, stale: [...new Set(stale)] };
+    const last = { at: ctx.now, posts: {}, msgs: {}, links: {} };
     for (const [id, c] of Object.entries(draft.posts)) {
       writePost(raw, +id, c.set);
       last.posts[id] = { before: Object.fromEntries(Object.keys(c.set).map((k) => [k, c.base[k]])), after: c.set };
     }
     for (const [key, c] of Object.entries(msgs)) { put(raw, 'msg:' + key, c.next); last.msgs[key] = { before: c.base, after: c.next }; }
+    for (const [key, c] of Object.entries(draft.links)) {
+      // пауза, замена постом и прочее в этой записи остаются, меняются только кнопки
+      const next = JSON.stringify({ ...J(c.base, {}), links: c.rows });
+      put(raw, 'msgx:' + key, next);
+      last.links[key] = { before: c.base, after: next };
+    }
     put(raw, 'v2:last', JSON.stringify(last));
     put(raw, 'v2:draft', null);
     raw.prepare(`DELETE FROM undo_log`).run(); // иначе «Отменить» в старой панели вернёт снимок без этих правок
@@ -190,10 +262,12 @@ async function revert(ctx) {
     const last = J(val(raw, 'v2:last'), null);
     if (!last) return { abort: true, none: true };
     const changed = Object.entries(last.posts).some(([id, c]) => { const p = postRow(raw, +id); return !p || Object.keys(c.after).some((k) => !same(p[k], c.after[k])); })
-      || Object.entries(last.msgs).some(([key, c]) => val(raw, 'msg:' + key) !== c.after);
+      || Object.entries(last.msgs).some(([key, c]) => val(raw, 'msg:' + key) !== c.after)
+      || Object.entries(last.links || {}).some(([key, c]) => val(raw, 'msgx:' + key) !== c.after);
     if (changed) return { abort: true };
     for (const [id, c] of Object.entries(last.posts)) writePost(raw, +id, c.before);
     for (const [key, c] of Object.entries(last.msgs)) put(raw, 'msg:' + key, c.before);
+    for (const [key, c] of Object.entries(last.links || {})) put(raw, 'msgx:' + key, c.before);
     put(raw, 'v2:last', null);
     raw.prepare(`DELETE FROM undo_log`).run();
     return {};
@@ -209,7 +283,7 @@ export async function panel2(ctx, method, path, body, user) {
   if (path === '/v2/draft') return body.key !== undefined ? draftMsg(ctx, body) : draftPost(ctx, body);
   if (path === '/v2/discard') {
     const d = await loadDraft(ctx.db);
-    if (body.all) { d.posts = {}; d.msgs = {}; } else if (body.key !== undefined) delete d.msgs[body.key]; else delete d.posts[body.id];
+    if (body.all) { d.posts = {}; d.msgs = {}; d.links = {}; } else if (body.key !== undefined) { delete d.msgs[body.key]; delete d.links[body.key]; } else delete d.posts[body.id];
     await saveDraft(ctx.db, d);
     return ok();
   }

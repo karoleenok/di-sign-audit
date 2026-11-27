@@ -47,6 +47,11 @@ textarea,select,dialog input{display:block;width:100%;max-width:none;border:1px 
 textarea{resize:vertical;min-height:160px}select{min-height:44px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two>[hidden]{display:none}
 .warn{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px}.err{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px}
+.bt{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin-top:8px}.bt label{margin-top:8px}.bt label:first-child{margin-top:0}
+.bta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}.bta .chip{min-height:40px;min-width:44px}.bta .chip:disabled{opacity:.35;cursor:default}.bta .chip:last-child{margin-left:auto}
+dialog label.ck{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:14px}dialog label.ck input{display:inline-block;width:20px;height:20px;min-height:0;flex:none;margin:0;padding:0}
+.kb{display:grid;gap:4px;margin-top:8px}.kr{display:flex;gap:4px}.kr span{flex:1;min-width:0;background:var(--lilac);border-radius:10px;padding:9px 6px;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addbtn{margin-top:8px;min-height:44px;width:100%;border-style:dashed}
 .was,.will{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;margin:4px 0}.was{background:rgba(44,13,2,.05);color:var(--soft);text-decoration:line-through}.will{background:var(--moss-bg)}
 </style></head><body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog>
 <script>
@@ -73,11 +78,11 @@ const STEP = {consentPd:'Согласие на данные', consentAds:'Сог
 function model(raw){
   const S = Object.fromEntries(raw.settings.map(s => [s.key, s.value]));
   const posts = raw.posts.map(p => { const m = J(p.media, []); return {sendTime:p.send_time || '', dly:p.delay_min || 0, id:p.id, kind:p.kind, status:p.status, track:p.track || 'all', day:p.day, time:p.send_time || '11:00', mode:p.mode || 'day', delay:p.delay_min || 0, after:p.after_id, pos:p.pos || 0, run:p.run_at,
-    title:p.title || '', text:p.text || '', media:m.map(x => x.type), photos:m.filter(x => x.type === 'photo').map(x => x.file_id), b:J(p.buttons, []).flat().map(btnOut)}; });
+    once:!!p.once, fork:p.fork, raw:J(p.buttons, []), title:p.title || '', text:p.text || '', media:m.map(x => x.type), photos:m.filter(x => x.type === 'photo').map(x => x.file_id), b:J(p.buttons, []).flat().map(btnOut)}; });
   const off = J(S['flow:off'], []);
   const repl = Object.entries(S).filter(([k, v]) => k.startsWith('msgx:') && J(v, {}).post).map(([k, v]) => { const key = k.slice(5); return {key, name:NAMES[key] || key, post:J(v, {}).post, off:key.startsWith('sched') && off.includes('sched')}; });
   const steps = J(S['flow:order'], []).map(k => ({key:k, name:STEP[k] || (k.startsWith('post:') ? 'Свой пост' : k), post:k.startsWith('post:') ? +k.slice(5) : null, off:off.includes(k)}));
-  return {at:raw.at, edit:raw.edit || {}, draft:raw.draft || {posts:{}, msgs:{}}, changes:raw.changes || [], canRevert:raw.canRevert, posts, repl, steps, entry:Object.fromEntries((raw.entry || []).map(x => [x.key, x])), held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
+  return {at:raw.at, edit:raw.edit || {}, draft:raw.draft || {posts:{}, msgs:{}}, changes:raw.changes || [], canRevert:raw.canRevert, posts, repl, steps, entry:Object.fromEntries((raw.entry || []).map(x => [x.key, x])), docs:raw.docs || [], held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
 }
 // проверки считаются по живым постам
 function checks(d){
@@ -109,6 +114,7 @@ const media = p => p.media.length ? (p.media.length === 1 ? ({photo:'карти�
 function incoming(id){
   const out = [];
   for (const p of D.posts) if (p.status !== 'archived') for (const b of p.b) if (b.go === id) out.push({id:p.id, text:`кнопка «${b.t}» в #${p.id}${ST[p.status] ? ' ('+ST[p.status]+')' : ''}`});
+  for (const e of Object.values(D.entry)) for (const b of e.links.flat()) if (b.go === id) out.push({text:`кнопка «${b.text}» под сообщением «${e.title}»`});
   for (const r of D.repl) if (r.post === id) out.push({text:`вместо сообщения «${r.name}»${r.off ? ' (шаг выключен)' : ''}`});
   return out;
 }
@@ -198,13 +204,91 @@ function sheet(head, body, foot){
   dlg.innerHTML = `<div class="dh"><h3 id="dt">${esc(head)}</h3><button class="chip" data-close>Закрыть</button></div><div class="db">${body}<p class="err" id="err" role="alert" hidden></p></div>${foot ? `<div class="df">${foot}</div>` : ''}`;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; thumbs(dlg);
 }
+// ---------- редактор кнопок ----------
+let BT = [];
+const TYPES = {go:'Открывает другой пост', url:'Ведёт по ссылке', doc:'Показывает документ', pay:'Ведёт на оплату', lead:'Оставляет заявку'};
+const DOCN = {policy:'Политика обработки данных', consent:'Согласие на обработку данных', offer:'Оферта'};
+const PAYN = {all:'выбор тарифа', prof:'с профессором', rector:'с ректором'};
+const typeOf = o => o.branch ? 'branch' : o.file ? 'file' : o.video ? 'video' : o.app ? 'app' : o.fb ? 'fb' : o.go ? 'go' : o.pay ? 'pay' : o.doc ? 'doc' : o.lead ? 'lead' : 'url';
+const SPECIAL = {branch:'Развилка по веткам', file:'Присылает файл', video:'Открывает видеоурок', app:'Открывает мини-приложение', fb:'Просит отзыв'};
+const btVal = (o, type) => type === 'go' ? o.go : type === 'url' ? o.url : type === 'doc' ? o.doc : type === 'pay' ? ({curator:'prof', mentor:'rector'}[o.pay] || o.pay) : '';
+function btStart(rows){
+  BT = rows.flatMap(r => r.map((o, i) => { const type = typeOf(o); return {text:o.text || '', type, join:i > 0, orig:o, val:btVal(o, type)}; }));
+}
+function btRows(){
+  const rows = [];
+  for (const b of BT) {
+    if (!b.text.trim() && !b.val && !b.orig) continue;
+    const keep = b.orig && typeOf(b.orig) === b.type && (SPECIAL[b.type] || b.type === 'lead' || String(b.val) === String(btVal(b.orig, b.type)));
+    const o = keep ? {...b.orig, text:b.text} : {text:b.text, [b.type]:b.type === 'go' ? +b.val : b.type === 'lead' ? true : b.val};
+    if (b.join && rows.length) rows[rows.length-1].push(o); else rows.push([o]);
+  }
+  return rows;
+}
+const opts = (list, val) => list.map(([v,l]) => `<option value="${esc(v)}"${String(v) === String(val) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+function targetNote(id){
+  const t = P.get(+id); if (!t) return id ? 'Такого поста нет.' : '';
+  if (t.status !== 'active') return `Этот пост ${t.status === 'archived' ? 'в архиве' : t.status === 'paused' ? 'на паузе' : 'в черновике'}: человек его не получит. Включите пост, на который ведёт кнопка.`;
+  return t.kind === 'drip' ? 'Этот пост ещё и в ленте: тем, кто не нажмёт, он придёт сам.' : '';
+}
+function btTarget(b, i){
+  const id = 'bv' + i, lab = t => `<label for="${id}">${t}</label>`;
+  if (SPECIAL[b.type]) return `<div class="sub">${SPECIAL[b.type]}. Настраивается в старой панели, здесь можно поменять надпись.</div>`;
+  if (b.type === 'go') {
+    const list = D.posts.filter(p => (p.status !== 'archived' || p.id === +b.val) && p.id !== BT.self).map(p => [p.id, `#${p.id} ${title(p).slice(0,45)}${ST[p.status] ? ' ('+ST[p.status]+')' : ''}`]);
+    const note = targetNote(b.val);
+    return lab('Какой пост') + `<select id="${id}" data-bf="val" data-i="${i}">${opts([['', 'выберите пост'], ...list], b.val)}</select>${note ? `<p class="warn">${esc(note)}</p>` : ''}`;
+  }
+  if (b.type === 'url') return lab('Ссылка') + `<input id="${id}" data-bf="val" data-i="${i}" type="url" inputmode="url" placeholder="https://" value="${esc(b.val)}">`;
+  if (b.type === 'doc') return lab('Какой документ') + `<select id="${id}" data-bf="val" data-i="${i}">${opts(Object.entries(DOCN).map(([v,l]) => [v, D.docs.includes(v) ? l : l + ' (ссылка не задана)']), b.val)}</select>`;
+  if (b.type === 'pay') return lab('Тариф') + `<select id="${id}" data-bf="val" data-i="${i}">${opts(Object.entries(PAYN), b.val)}</select>${D.payPaused ? '<div class="sub">Оплата на паузе: человек увидит сообщение о переносе старта.</div>' : ''}`;
+  return '<div class="sub">Заявка придёт админам.</div>';
+}
+const preview = () => btRows().map(r => `<div class="kr">${r.map(b => `<span>${esc(b.text || '…')}</span>`).join('')}</div>`).join('');
+function btHtml(){
+  const cards = BT.map((b, i) => `<div class="bt"><label for="bx${i}">Надпись на кнопке ${i+1}</label><input id="bx${i}" data-bf="text" data-i="${i}" maxlength="60" value="${esc(b.text)}">
+    ${SPECIAL[b.type] ? '' : `<label for="by${i}">Что делает</label><select id="by${i}" data-bf="type" data-i="${i}">${opts(Object.entries(TYPES), b.type)}</select>`}${btTarget(b, i)}
+    ${i ? `<label class="ck"><input type="checkbox" data-bf="join" data-i="${i}"${b.join ? ' checked' : ''}>В одном ряду с кнопкой выше</label>` : ''}
+    <div class="bta"><button type="button" class="chip" data-bm="up" data-i="${i}" aria-label="Выше"${i ? '' : ' disabled'}>↑</button><button type="button" class="chip" data-bm="down" data-i="${i}" aria-label="Ниже"${i < BT.length-1 ? '' : ' disabled'}>↓</button><button type="button" class="chip" data-bm="del" data-i="${i}">Убрать кнопку</button></div></div>`).join('');
+  return `<div class="kb" id="kbp" aria-label="Как увидит человек">${preview()}</div>${cards}<button type="button" class="chip addbtn" data-bm="add">+ Добавить кнопку</button>`;
+}
+function btDraw(){ dlg.querySelector('#btns').innerHTML = btHtml(); }
+function btInput(e){
+  const f = e.target.dataset.bf; if (!f) return;
+  const b = BT[+e.target.dataset.i];
+  if (f === 'join') b.join = e.target.checked;
+  else if (f === 'type') { if (b.type === e.target.value) return; b.type = e.target.value; b.val = b.type === 'pay' ? 'all' : b.type === 'doc' ? 'offer' : ''; btDraw(); dlg.querySelector('#' + e.target.id).focus(); return; }
+  else b[f] = e.target.value;
+  if (f === 'val' && b.type === 'go') { btDraw(); dlg.querySelector('#' + e.target.id).focus(); return; }
+  dlg.querySelector('#kbp').innerHTML = preview();
+}
+function btMove(b){
+  const k = b.dataset.bm, i = +b.dataset.i;
+  if (k === 'add') BT.push({text:'', type:'go', val:'', join:false, orig:null});
+  else if (k === 'del') BT.splice(i, 1);
+  else { const j = k === 'up' ? i-1 : i+1; [BT[i], BT[j]] = [BT[j], BT[i]]; }
+  if (BT[0]) BT[0].join = false;
+  DIRTY = true; btDraw();
+  if (k === 'add') dlg.querySelector('#bx' + (BT.length-1)).focus();
+}
+// что не заполнено: говорим сразу, с названием кнопки
+function btCheck(){
+  for (const [i, b] of BT.entries()) {
+    if (!b.text.trim() && !b.val && !b.orig) continue;
+    if (!b.text.trim()) return `Напишите надпись на кнопке ${i+1}`;
+    if ((b.type === 'go' || b.type === 'url') && !b.val) return b.type === 'go' ? `Выберите пост для кнопки «${b.text}»` : `Вставьте ссылку для кнопки «${b.text}»`;
+  }
+  return '';
+}
 function openStep(key){
   const m = D.entry[key]; if (!m) return;
   const s = D.steps.find(x => x.key === key), p = m.post && P.get(m.post), instead = p && p.status !== 'archived';
   const md = D.draft.msgs[key] ?? m.md;
   sheet((key === 'hello' ? 'Приветствие после /start' : (s && s.name) || m.title) + (s && s.off ? ' · выключен' : ''),
-    (instead ? `<p class="warn">Сейчас вместо этого сообщения уходит пост. Чтобы изменить то, что видит человек, откройте пост.</p><div class="links">${link(p.id, '#' + p.id + ' ' + title(p) + ' ›')}</div><h2>Стандартный текст (сейчас не уходит)</h2>` : '') + area(md, m.lock),
-    m.lock ? '' : `<button class="btn" data-save-msg="${esc(key)}">В черновик</button>`);
+    (instead ? `<p class="warn">Сейчас вместо этого сообщения уходит пост. Чтобы изменить то, что видит человек, откройте пост.</p><div class="links">${link(p.id, '#' + p.id + ' ' + title(p) + ' ›')}</div><h2>Стандартный текст (сейчас не уходит)</h2>` : '') + area(md, m.lock)
+    + '<h2>Свои кнопки под сообщением</h2><div class="sub">Стандартные кнопки шага остаются, эти встают под ними.</div><div id="btns"></div>',
+    `<button class="btn" data-save-msg="${esc(key)}">В черновик</button>`);
+  btStart(D.draft.links[key] ?? m.links); BT.self = 0; btDraw();
 }
 function open(id){
   const p = P.get(id); if (!p) return;
@@ -213,7 +297,7 @@ function open(id){
   const md = set.md ?? info.md ?? '';
   const timed = p.kind === 'drip' && p.mode === 'day';
   let h = p.photos.length ? `<div class="strip">${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}</div>` : '';
-  h += `<div class="sub">${TR[p.track]}${media(p) ? ' · ' + media(p) : ''} · картинки и кнопки пока меняются в старой панели</div>`;
+  h += `<div class="sub">${TR[p.track]}${media(p) ? ' · ' + media(p) : ''} · картинки пока меняются в старой панели</div>`;
   if (arch) h += `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div><p class="warn">Пост в архиве: здесь он только для просмотра.</p>`;
   else {
     if (D.repl.some(r => r.post === id) && p.status !== 'active') h += '<p class="warn">Этот пост уходит вместо служебного сообщения, даже когда он на паузе.</p>';
@@ -224,10 +308,13 @@ function open(id){
     else if (p.kind === 'drip' || p.kind === 'date') h += '<div class="sub">Время этого поста пока меняется в старой панели.</div>';
     h += field('Состояние', 'fStatus', `<select id="fStatus">${p.status === 'draft' ? `<option value="draft">черновик</option>` : ''}<option value="active">включён</option><option value="paused">на паузе</option></select>`);
   }
-  if (p.b.length) h += `<h2>Кнопки</h2><div class="links">${outgoing(p)}</div>`;
+  const editBtns = !arch && !p.fork;
+  if (editBtns) h += `<h2>Кнопки</h2>${p.media.length > 1 ? '<div class="sub">У альбома Telegram присылает кнопки отдельным сообщением следом.</div>' : ''}<div id="btns"></div><label class="ck"><input type="checkbox" id="fOnce"${(set.once ?? p.once) ? ' checked' : ''}>После нажатия оставить только выбранную кнопку</label>`;
+  if (p.b.length) h += `<h2>${editBtns ? 'Куда ведут сейчас' : 'Кнопки'}</h2><div class="links">${outgoing(p)}</div>`;
   if (inc.length) h += `<h2>Сюда ведут</h2><div class="links">${inc.map(i => i.id ? link(i.id, i.text) : `<span class="lk">${esc(i.text)}</span>`).join('')}</div>`;
   sheet(`#${p.id} · ${KIND[p.kind]}${ST[p.status] ? ' · ' + ST[p.status] : ''}`, h, arch ? '' : `<button class="btn" data-save="${id}">В черновик</button>`);
   const st = dlg.querySelector('#fStatus'); if (st) st.value = now.status;
+  if (editBtns) { btStart(set.buttons !== undefined ? J(set.buttons, []) : p.raw); BT.self = id; btDraw(); }
   dayMode();
 }
 function dayMode(){
@@ -263,9 +350,14 @@ async function act(b){
   if (b.dataset.save) {
     const day = v('fDay');
     const body = {id:+b.dataset.save, title:v('fTitle'), md:v('fText'), status:v('fStatus')};
+    const once = dlg.querySelector('#fOnce');
+    if (once) { const bad = btCheck(); if (bad) return fail(bad); body.rows = btRows(); body.once = once.checked; }
     if (day !== undefined) { body.day = day === '' ? -1 : +day; if (day === '0') body.delay = +v('fDelay'); else body.time = v('fTime'); }
     if (await send('draft', body)) { await after(); dlg.close(); }
-  } else if (b.dataset.saveMsg) { if (await send('draft', {key:b.dataset.saveMsg, md:v('fText')})) { await after(); dlg.close(); } }
+  } else if (b.dataset.saveMsg) {
+    const bad = btCheck(); if (bad) return fail(bad);
+    if (await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows()})) { await after(); dlg.close(); }
+  }
   else if (b.dataset.drop) { if (await send('discard', {id:+b.dataset.drop})) { await after(); review(); } }
   else if (b.dataset.dropKey) { if (await send('discard', {key:b.dataset.dropKey})) { await after(); review(); } }
   else if (b.dataset.publish !== undefined) { if (await send('publish', {})) { await after(); sheet('Опубликовано', '<p>Бот уже использует новые версии. Если ошиблись, нажмите вверху «Вернуть как до публикации».</p>', ''); } }
@@ -274,12 +366,13 @@ async function act(b){
     if (await send('revert', {})) await after();
   }
 }
-dlg.addEventListener('input', () => { DIRTY = true; dayMode(); });
+dlg.addEventListener('input', e => { DIRTY = true; dayMode(); btInput(e); });
 dlg.addEventListener('cancel', e => { if (DIRTY) { e.preventDefault(); close(); } });
 document.addEventListener('click', e => {
   if (e.target === dlg) { if (!DIRTY) dlg.close(); return; }
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.close !== undefined) close();
+  if (b.dataset.bm !== undefined) btMove(b);
+  else if (b.dataset.close !== undefined) close();
   else if (b.dataset.review !== undefined) review();
   else if (['save', 'saveMsg', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
   else if (b.dataset.post) open(+b.dataset.post);

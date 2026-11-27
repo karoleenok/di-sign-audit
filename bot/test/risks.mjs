@@ -223,6 +223,49 @@ await check('новая панель: черновик бот не видит; �
   assert.equal((await P('/v2/revert', {})).status, 400);
   await db.run(`DELETE FROM posts WHERE id IN (?, ?)`, [a, b]);
 });
+await check('новая панель: кнопки — черновик, защита вложенных, конфликт и возврат', async () => {
+  const { panel2 } = await import('../src/panel2-api.js');
+  const user = { id: 100, first_name: 'a' };
+  const P = (path, body) => panel2(C(), 'POST', path, body, user);
+  const state = async () => (await panel2(C(), 'GET', '/v2', {}, user)).body;
+  const ins = async (buttons) => (await db.all(`INSERT INTO posts (kind, status, track, day, send_time, text, buttons, created_at) VALUES ('node', 'active', 'all', 1, '11:00', 'кн', ?, ?) RETURNING id`, [buttons, NOW]))[0].id;
+  const file = { text: 'файл', file: { type: 'document', file_id: 'AAAAAAAAAAAAAAAA', name: 'a.pdf' } };
+  const old = JSON.stringify([[file]]);
+  const a = await ins(old), b = await ins(null);
+  const get = async (id) => db.first(`SELECT * FROM posts WHERE id = ?`, [id]);
+  // те же кнопки обратно — не правка
+  assert.equal((await P('/v2/draft', { id: a, rows: [[file]], once: false })).status, 200);
+  assert.equal((await state()).changes.length, 0, 'пустая правка попала в черновик');
+  for (const rows of [[[{ text: '', url: 'https://a.ru' }]], [[{ text: 'x', url: 'javascript:alert(1)' }]], [[{ text: 'x', go: a }]], [[{ text: 'x', go: 999999 }]],
+    [[{ text: 'x', file: { type: 'document', file_id: 'BBBBBBBBBBBBBBBB' } }]], [[{ text: 'x', url: 'https://a.ru', app: true }]], [Array(5).fill({ text: 'x', lead: true })]])
+    assert.equal((await P('/v2/draft', { id: a, rows })).status, 400, 'пропустили ' + JSON.stringify(rows));
+  const next = [[{ ...file, text: 'скачать' }, { text: 'дальше', go: b }], [{ text: 'сайт', url: 't.me/x' }]];
+  assert.equal((await P('/v2/draft', { id: a, rows: next, once: true })).status, 200);
+  assert.equal((await get(a)).buttons, old, 'черновик изменил кнопки');
+  // кнопки под сообщением входа: пауза и замена в той же записи остаются
+  await db.run(`INSERT INTO settings (key, value) VALUES ('msgx:consentAds', '{"delay":2}')`);
+  assert.equal((await P('/v2/draft', { key: 'consentAds', rows: [[{ text: 'ответ', go: b }]] })).status, 200);
+  assert.equal((await state()).changes.length, 2);
+  assert.equal((await P('/v2/publish', {})).status, 200);
+  let p = await get(a);
+  assert.deepEqual(JSON.parse(p.buttons), [[{ ...file, text: 'скачать' }, { text: 'дальше', go: b }], [{ text: 'сайт', url: 'https://t.me/x' }]]);
+  assert.equal(p.once, 1);
+  const x = async () => JSON.parse((await db.first(`SELECT value FROM settings WHERE key = 'msgx:consentAds'`)).value);
+  assert.deepEqual(await x(), { delay: 2, links: [[{ text: 'ответ', go: b }]] });
+  assert.equal((await P('/v2/revert', {})).status, 200);
+  p = await get(a);
+  assert.deepEqual([p.buttons, p.once || 0], [old, 0]);
+  assert.deepEqual(await x(), { delay: 2 });
+  // изменили в другом месте — ничего не публикуется
+  await P('/v2/draft', { id: a, rows: [] });
+  await P('/v2/draft', { key: 'consentAds', rows: [[{ text: 'l', lead: true }]] });
+  await db.run(`UPDATE settings SET value = '{"delay":3}' WHERE key = 'msgx:consentAds'`);
+  assert.equal((await P('/v2/publish', {})).status, 409);
+  assert.equal((await get(a)).buttons, old);
+  assert.equal((await P('/v2/discard', { all: true })).status, 200);
+  await db.run(`DELETE FROM settings WHERE key = 'msgx:consentAds'`);
+  await db.run(`DELETE FROM posts WHERE id IN (?, ?)`, [a, b]);
+});
 await check('разметка новой панели: оформление и премиум-эмодзи сохраняются туда и обратно', async () => {
   const { toMarkup, fromMarkup, lockReason } = await import('../src/fmt2.js');
   const text = '🎓 Привет, мир и цитата тут';
