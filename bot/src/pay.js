@@ -141,8 +141,22 @@ async function toAdmins(ctx, text) {
 }
 const who = (u) => `<a href="tg://user?id=${u.tg_id}">${esc(u.contact_name || u.first_name || 'без имени')}</a>${u.username ? ' @' + esc(u.username) : ''}\n   📞 ${u.phone ? esc(u.phone) : 'телефона нет'} · ✉️ ${u.email ? esc(u.email) : 'почты нет'}`;
 
+// Пауза приёма оплат (/paystop): новые ссылки на оплату не создаются, ключи и тарифы остаются.
+// Проверочный платёж /paytest работает. Кто спрашивал во время паузы — запоминаем, чтобы написать им после.
+export async function isPayPaused(db) {
+  const r = await db.first(`SELECT value FROM settings WHERE key = 'pay_paused'`);
+  return !!r && r.value === '1';
+}
+async function pausedReply(ctx, chat) {
+  const u = await ctx.db.first(`SELECT paid_full_at FROM users WHERE tg_id = ?`, [chat]);
+  if (u && u.paid_full_at) return say(ctx, chat, 'payAlready', { имя: 'друг' });
+  await ctx.db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, ['payseen:' + chat, String(ctx.now)]);
+  return say(ctx, chat, 'payPaused');
+}
+
 export async function sendOffer(ctx, chat) {
   ctx = await withPay(ctx);
+  if (await isPayPaused(ctx.db)) return pausedReply(ctx, chat);
   const c = conf(ctx.env);
   const pre = ctx.now <= c.preUntil;
   const price = (t) => (pre ? `${rub(TARIFFS[t].pre)} (потом ${rub(TARIFFS[t].base)})` : rub(TARIFFS[t].base));
@@ -169,6 +183,7 @@ export async function onPayCallback(ctx, cq) {
   if (u.paid_full_at) { await ack(); return say(ctx, id, 'payAlready', { имя: nm(u) }); }
   if (act === 'back') { await ack(); return sendOffer(ctx, id); }
   if (act === 'o') { await ack(); return sendOferta(ctx, id); }
+  if ((act === 't' || act === 'f') && await isPayPaused(ctx.db)) { await ack(); return pausedReply(ctx, id); }
 
   // выбор тарифа → итог и кнопка оплаты
   if (act === 't' && TARIFFS[arg]) { await ack(); return showTariff(ctx, u, id, arg); }
@@ -224,6 +239,7 @@ async function showTariff(ctx, u, id, t) {
 
 // Сразу к оплате, без экрана тарифа: контакты (если их ещё нет), потом кнопка со ссылкой на ЮKassa
 async function goPay(ctx, id, t) {
+  if (await isPayPaused(ctx.db)) return pausedReply(ctx, id);
   if ((await seatsLeft(ctx, t, id)) < 1) return soldOut(ctx, id, t);
   await ctx.db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, ['payintent:' + id, JSON.stringify({ t, at: ctx.now })]);
   return payContinue(ctx, id, true);
@@ -274,6 +290,7 @@ export async function payContinue(ctx, id, first = false, mid = null) {
   if (!it || !TARIFFS[it.t] || ctx.now - it.at > 3 * 3600) { await clear(); return false; }
   const u = await ctx.db.first(`SELECT * FROM users WHERE tg_id = ?`, [id]);
   if (!u) { await clear(); return false; }
+  if (it.t !== 'check' && await isPayPaused(ctx.db)) { await clear(); await pausedReply(ctx, id); return true; }
   if (!u.phone || !u.email) {
     if (first) await say(ctx, id, 'payNeedData', { имя: nm(u) });
     if (!u.phone) {
@@ -506,8 +523,10 @@ export async function payTick(ctx) {
   // стоп-кран: сами ничего не рассылаем; приём оплат и файлы админам работают
   const held = await isHeld(ctx.db);
 
+  const paused = await isPayPaused(ctx.db);
+
   // 2) рассылка предложения (запускается командой /payoffer), по 150 человек за минуту
-  const bc = held ? null : await ctx.db.first(`SELECT value FROM settings WHERE key = 'pay:broadcast'`);
+  const bc = held || paused ? null : await ctx.db.first(`SELECT value FROM settings WHERE key = 'pay:broadcast'`);
   if (bc && bc.value === 'on') {
     const list = await ctx.db.all(
       `SELECT * FROM users WHERE status = 'active' AND paid1_at IS NULL AND (pay_flags IS NULL OR pay_flags NOT LIKE '%offer%') LIMIT 150`);
@@ -527,7 +546,7 @@ export async function payTick(ctx) {
   for (const u of waiting) {
     await ctx.db.run(`DELETE FROM settings WHERE key = ?`, ['payafter:' + u.tg_id]);
     if (u.paid_full_at) continue;
-    await flag(ctx, u, 'offer');
+    if (!paused) await flag(ctx, u, 'offer');
     const send1 = u.want && TARIFFS[u.want] ? goPay(ctx, u.tg_id, u.want) : sendOffer(ctx, u.tg_id);
     await send1.catch(async (e) => { if (e.code === 403) await ctx.db.run(`UPDATE users SET status = 'blocked' WHERE tg_id = ?`, [u.tg_id]); });
   }
@@ -566,8 +585,29 @@ export async function payTick(ctx) {
 export async function payAdminCommand(ctx, msg, cmd, arg) {
   ctx = await withPay(ctx);
   const id = msg.from.id;
+  if (cmd === 'paystop') {
+    await ctx.db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('pay_paused', '1')`);
+    return send(ctx, id, '⏸ Приём оплат на паузе. Новые ссылки на оплату не создаются, по /pay и кнопкам приходит сообщение о переносе (текст: /texts → «Оплата и тарифы»).\n\nУже выданная ссылка может действовать ещё около часа. /paytest работает.\n\nОткрыть обратно: /paystart');
+  }
+  if (cmd === 'paystart') {
+    if (!(await isPayPaused(ctx.db))) return send(ctx, id, 'Приём оплат уже открыт.');
+    const seen = await ctx.db.all(`SELECT u.* FROM users u JOIN settings s ON s.key = 'payseen:' || u.tg_id WHERE u.paid_full_at IS NULL AND u.status = 'active' LIMIT 500`);
+    const admins = new Set(await adminIds(ctx));
+    const people = seen.filter((u) => !admins.has(u.tg_id));
+    if (people.length && arg !== 'tell' && arg !== 'quiet') {
+      return send(ctx, id, `Пока оплата стояла на паузе, про неё спрашивали: ${people.length}. Им обещано, что мы напишем.\n\n/paystart tell — открыть оплату и прислать им предложение с тарифами\n/paystart quiet — открыть без сообщения\n\nСначала проверь, что опубликована новая оферта и стоят новые даты.`);
+    }
+    await ctx.db.run(`DELETE FROM settings WHERE key = 'pay_paused' OR key LIKE 'payseen:%'`);
+    let sent = 0;
+    if (arg === 'tell') for (const u of people) {
+      try { await sendOffer(ctx, u.tg_id); await flag(ctx, u, 'offer'); sent++; } catch (e) { console.error('paystart', e.message); }
+      await new Promise((r) => setTimeout(r, 45));
+    }
+    return send(ctx, id, '▶️ Приём оплат открыт.' + (arg === 'tell' ? ` Написала: ${sent} из ${people.length}.` : ''));
+  }
   if (cmd === 'payoffer') {
     if (arg === 'test') return sendOffer(ctx, id);
+    if (arg === 'go' && await isPayPaused(ctx.db)) return send(ctx, id, 'Приём оплат на паузе, рассылку не запускаю. Сначала /paystart');
     if (arg !== 'go') return send(ctx, id, 'Рассылка с тарифами уйдёт всем подписчикам, кто ещё не оплатил.\n\n/payoffer test — прислать только мне\n/payoffer go — разослать всем');
     await ctx.db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('pay:broadcast', 'on')`);
     return send(ctx, id, 'Запустила рассылку: уходит по 150 человек в минуту. Напишу, когда закончится.');

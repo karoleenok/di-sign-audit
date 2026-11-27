@@ -125,5 +125,37 @@ await check('оферта на оплате: та же ссылка, что в �
   }
   await db.run(`DELETE FROM settings WHERE key = 'doc:offer'`);
 });
+await check('пауза оплат: ни одним путём не создаётся платёж, открытие пишет спросившим', async () => {
+  const pay = await import('../src/pay.js');
+  const penv = { ...env, YK_SHOP_ID: '1', YK_SECRET: 's' };
+  const yk = [];
+  const spy = async (url, o) => { if (String(url).includes('yookassa')) { yk.push(url); return new Response(JSON.stringify({ id: 'p' + yk.length, status: 'pending', confirmation: { confirmation_url: 'https://y/x' } })); } return fetchFn(url, o); };
+  const realFetch = globalThis.fetch; globalThis.fetch = spy;
+  const P = () => makeCtx({ db, env: penv, fetchFn: spy, publicUrl: 'https://bot.test', now: NOW });
+  const say = (id, text) => handleUpdate(P(), { message: { message_id: 9, chat: { id, type: 'private' }, from: { id, first_name: 'a' }, text } });
+  const press = (id, data) => handleUpdate(P(), { callback_query: { id: 'c', data, from: { id }, message: { message_id: 5, chat: { id, type: 'private' } } } });
+  await db.run(`INSERT OR IGNORE INTO users (tg_id, created_at) VALUES (2, 1)`);
+  await db.run(`UPDATE users SET sched_at = 1, phone = '+70000000000', email = 'a@b.ru', status = 'active' WHERE tg_id = 2`);
+  await say(100, '/paystop');
+  const paused = () => calls.filter((c) => c.body.chat_id === 2 && /переносим старт/.test(c.body.text || '')).length;
+  for (const step of [() => say(2, '/pay'), () => press(2, 'pay:t:prof'), () => press(2, 'pay:f:prof'), () => press(2, 'pay:back'), () => press(2, 'pp:prof'), () => press(2, 'pp:all'), () => say(2, '/start pay_prof')]) {
+    calls.length = 0; await step();
+    assert.ok(paused() >= 1, 'нет сообщения о паузе');
+    assert.ok(!/pay:f:|pay:t:/.test(JSON.stringify(calls.map((c) => c.body))), 'остались кнопки тарифов');
+  }
+  await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('payintent:2', ?)`, [JSON.stringify({ t: 'prof', at: NOW })]);
+  await pay.payContinue(P(), 2);
+  assert.equal(yk.length, 0, 'создан платёж во время паузы');
+  calls.length = 0; await say(100, '/payoffer go');
+  assert.match(calls.at(-1).body.text, /на паузе/);
+  calls.length = 0; await say(100, '/paystart');
+  assert.match(calls.at(-1).body.text, /спрашивали: 1/);
+  assert.ok(await pay.isPayPaused(db), 'открылась без выбора');
+  calls.length = 0; await say(100, '/paystart tell');
+  assert.equal(await pay.isPayPaused(db), false);
+  assert.ok(JSON.stringify(calls.filter((c) => c.body.chat_id === 2).map((c) => c.body)).includes('pay:t:'), 'спросившему не пришло предложение');
+  await press(2, 'pay:f:prof'); assert.equal(yk.length, 1, 'после открытия оплата не работает');
+  globalThis.fetch = realFetch;
+});
 console.log(fails.length ? `Не прошло: ${fails.length}` : 'Все проверки прошли');
 process.exit(fails.length ? 1 : 0);
