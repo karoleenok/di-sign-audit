@@ -128,6 +128,11 @@ const server = http.createServer(async (req, res) => {
       syncMenu(__c).catch((e) => console.error('menu', e));
       return J(200, { ok: true, view: __viewFor(r.cfg, Math.floor(Date.now() / 1000), true) });
     }
+    // новая панель: сама страница пустая, данные отдаются только админу по подписи Telegram
+    if (url.pathname === '/admin2') return send(200, fs.readFileSync(new URL('./panel2.html', import.meta.url), 'utf8'), 'text/html; charset=utf-8', {
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org https://telegram.org",
+    });
     if (url.pathname === '/admin' || url.pathname === '/admin/') return send(200, PANEL, 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
     // большие файлы для кнопок: кладём на диск сервера (Telegram принимает от бота не больше 50 МБ)
     if (url.pathname === '/api/panel/bigfile' && req.method === 'POST') {

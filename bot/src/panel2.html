@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><title>Таксики: новая панель</title><style>
+:root{--bg:#fffbf7;--card:#fff;--ink:#2c0d02;--soft:#7a6158;--line:rgba(44,13,2,.13);--lilac:#f6e3f7;--blue:#e3f0fc;--moss:#4d6b35;--moss-bg:#e9f0df;--rasp:#a8285b;--rasp-bg:#fbe4ee;--butter:#fdf0c4;--warn:#9a3d16;--warn-bg:#fbe9df;--serif:Georgia,'Times New Roman',serif}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+button,input{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--rasp);outline-offset:2px}
+h1{font:400 28px/1.15 var(--serif);margin:0}h2{font:400 21px/1.2 var(--serif);margin:28px 0 8px}h3{font:600 15px/1.35 inherit;margin:0}
+main{max-width:760px;margin:0 auto;padding:16px 16px 64px}
+.sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.top{position:sticky;top:0;background:var(--bg);padding:10px 0 8px;z-index:5;border-bottom:1px solid var(--line)}
+.seg{display:flex;gap:4px;background:rgba(44,13,2,.07);border-radius:14px;padding:4px}
+.seg button{flex:1;border:0;background:none;border-radius:10px;min-height:40px;padding:4px 6px;font-size:14px;line-height:1.2}
+.seg button[aria-pressed=true]{background:var(--card);font-weight:600;box-shadow:0 1px 4px rgba(44,13,2,.12)}
+.branch{margin-top:12px}
+.row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;margin-top:8px;align-items:start}
+.time{font-size:13px;color:var(--soft);padding-top:13px}
+.card{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;min-height:56px;min-width:0}
+.card b,.card span{display:block;overflow-wrap:anywhere}
+.tags{display:flex!important;gap:4px;flex-wrap:wrap;margin-top:6px}
+.tag{display:inline-block!important;border-radius:99px;padding:2px 9px;font-size:12px;background:rgba(44,13,2,.07)}
+.course{background:var(--rasp-bg);color:var(--rasp)}.mat{background:var(--moss-bg);color:var(--moss)}.all{background:var(--blue)}.off{background:var(--butter)}.bad{background:var(--warn-bg);color:var(--warn)}
+.links{margin:4px 0 0;padding-left:10px;border-left:2px solid var(--line)}
+.lk{display:block;border:0;background:none;text-align:left;padding:5px 0;min-height:32px;font-size:13px;overflow-wrap:anywhere}
+button.lk{text-decoration:underline;text-underline-offset:3px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:4px 14px;margin-top:8px}
+.step{padding:10px 0;border-top:1px solid var(--line)}.step:first-child{border-top:0}.step.isoff{color:var(--soft)}
+.todo{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}
+.todo.now{border-color:var(--warn);background:var(--warn-bg)}
+.todo p{margin:6px 0 0}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;min-height:36px;padding:4px 12px;font-size:13px}
+label{display:block;margin-top:14px;font-size:13px;color:var(--soft)}
+input{display:block;width:100%;max-width:280px;min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:8px 12px;margin-top:4px;color:var(--ink)}
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,calc(100vw - 24px));max-height:88vh;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(44,13,2,.4)}
+.dh{position:sticky;top:0;background:var(--bg);display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.db{padding:14px}.text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
+
+.thumb{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin-top:8px;background:rgba(44,13,2,.07)}
+.thumb:not([src]){height:80px}.big{display:block;max-width:100%;border-radius:12px;margin-bottom:10px}.big:not([src]){display:none}
+.state{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}.state .tag{padding:6px 12px}
+</style></head><body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog>
+<script>
+// подпись Telegram приходит в адресе после #: сторонние скрипты странице не нужны
+const INIT = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
+let D = null, P = new Map();
+const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const host = u => { try { return new URL(u).host; } catch { return 'ссылка'; } };
+function btnOut(b){
+  const o = {t:b.text || ''};
+  if (b.go) o.go = b.go;
+  else if (b.pay) o.k = 'оплата: ' + ({prof:'с профессором', rector:'с ректором'}[b.pay] || 'выбор тарифа');
+  else if (b.app) o.k = 'мини-приложение';
+  else if (b.video) o.k = 'видеоурок';
+  else if (b.file) o.k = 'файл';
+  else if (b.doc) o.k = 'документ';
+  else if (b.lead) o.k = 'заявка';
+  else if (b.fb) o.k = 'отзыв';
+  else if (b.url) o.k = 'ссылка: ' + host(b.url);
+  return o;
+}
+const NAMES = {hello:'Приветствие после /start', payOffer:'Предложение об оплате (/pay)', payThanks:'После оплаты', linksMsg:'/links и после оплаты', fbThanks:'Спасибо за отзыв', schedCourse:'Финальное сообщение входа, мини-курс', schedMat:'Финальное сообщение входа, материалы'};
+const STEP = {consentPd:'Согласие на данные', consentAds:'Согласие на рассылку', askName:'Имя', askContact:'Контакт', askTrack:'Выбор ветки', testOffer:'Предложение пройти аудит', fbOffer:'Отзыв о кабинете'};
+function model(raw){
+  const S = Object.fromEntries(raw.settings.map(s => [s.key, s.value]));
+  const posts = raw.posts.map(p => { const m = J(p.media, []); return {id:p.id, kind:p.kind, status:p.status, track:p.track || 'all', day:p.day, time:p.send_time || '11:00', mode:p.mode || 'day', delay:p.delay_min || 0, after:p.after_id, pos:p.pos || 0, run:p.run_at,
+    title:p.title || '', text:p.text || '', media:m.map(x => x.type), photos:m.filter(x => x.type === 'photo').map(x => x.file_id), b:J(p.buttons, []).flat().map(btnOut)}; });
+  const off = J(S['flow:off'], []);
+  const repl = Object.entries(S).filter(([k, v]) => k.startsWith('msgx:') && J(v, {}).post).map(([k, v]) => { const key = k.slice(5); return {key, name:NAMES[key] || key, post:J(v, {}).post, off:key.startsWith('sched') && off.includes('sched')}; });
+  const steps = J(S['flow:order'], []).map(k => ({name:STEP[k] || (k.startsWith('post:') ? 'Свой пост' : k), post:k.startsWith('post:') ? +k.slice(5) : null, off:off.includes(k)}));
+  return {at:raw.at, posts, repl, steps, held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
+}
+// проверки считаются по живым постам
+function checks(d){
+  const live = d.posts.filter(p => p.status !== 'archived'), out = [];
+  const replaced = new Set(d.repl.filter(r => !r.off).map(r => r.post)), targets = new Set(live.flatMap(p => p.b.map(b => b.go).filter(Boolean)));
+  const reach = p => p.status === 'active' || replaced.has(p.id);
+  const add = (lvl, name, what, fix, list) => { if (list.length) out.push([lvl, name, what, fix, [...new Set(list)]]); };
+  add('now', 'В тексте «3 декабря»', 'Старт перенесён на январь, а эти посты люди могут получить.', 'Поменяйте дату в тексте.', live.filter(p => reach(p) && /3\s+декабря/i.test(p.text)).map(p => p.id));
+  add('now', 'Пост стоит и в ленте, и ответом на кнопку', 'Кто не нажимал кнопку, получит его сам по расписанию.', 'Оставить что-то одно.', live.filter(p => p.status === 'active' && p.kind === 'drip' && targets.has(p.id)).map(p => p.id));
+  const byId = new Map(d.posts.map(p => [p.id, p]));
+  add('now', 'Кнопка ведёт в архив или в никуда', 'Нажатие ничего не даст.', 'Выбрать другой пост или убрать кнопку.', live.filter(p => reach(p) && p.b.some(b => b.go && (!byId.get(b.go) || byId.get(b.go).status === 'archived'))).map(p => p.id));
+  add('mid', 'Кнопка ведёт на черновик или паузу', 'Человек увидит «ответ ещё готовится».', 'Включить пост, на который ведёт кнопка.', live.filter(p => reach(p) && p.b.some(b => b.go && ['draft', 'paused'].includes((byId.get(b.go) || {}).status))).map(p => p.id));
+  add('mid', 'Старые цены 33 333 или 77 777', 'Сейчас цены 44 444 и 88 888.', 'Поправить текст или убрать в архив.', live.filter(p => /(33|77)\s?(333|777)/.test(p.text)).map(p => p.id));
+  if (!d.cohort) out.push(['ask', 'Дата старта потока не задана', 'Уроки веток считаются от входа или выбора ветки.', 'Если так и задумано, ничего не делайте.', []]);
+  return out;
+}
+const MSK = 10800, DAY = 86400;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TR = {course:'мини-курс', mat:'материалы', all:'обе ветки'};
+const ST = {active:'', paused:'пауза', draft:'черновик', archived:'архив'};
+const KIND = {drip:'лента', date:'на дату', node:'ответ на кнопку', fb:'бонус за отзыв', gift:'подарок'};
+const V = {tab:'days', br:'course', date:''};
+const title = p => p.title.trim() || p.text.trim().split('\n')[0].slice(0,60) || 'без названия';
+const when = t => new Date((t+MSK)*1000).toISOString();
+const dm = t => new Date((t+MSK)*1000).toLocaleDateString('ru-RU',{timeZone:'UTC',day:'numeric',month:'long',weekday:'short'});
+const media = p => p.media.length ? (p.media.length === 1 ? ({photo:'картинка',video:'видео',animation:'гифка',document:'файл'}[p.media[0]] || 'вложение') : 'вложений: '+p.media.length) : '';
+
+// кто ведёт на пост: кнопки не из архива и замены служебных сообщений
+function incoming(id){
+  const out = [];
+  for (const p of D.posts) if (p.status !== 'archived') for (const b of p.b) if (b.go === id) out.push({id:p.id, text:`кнопка «${b.t}» в #${p.id}${ST[p.status] ? ' ('+ST[p.status]+')' : ''}`});
+  for (const r of D.repl) if (r.post === id) out.push({text:`вместо сообщения «${r.name}»${r.off ? ' (шаг выключен)' : ''}`});
+  return out;
+}
+const link = (id, label) => `<button class="lk" data-post="${id}">${esc(label)}</button>`;
+function outgoing(p){
+  return p.b.map(b => {
+    if (!b.go) return `<span class="lk">«${esc(b.t)}» · ${esc(b.k || 'без действия')}</span>`;
+    const t = P.get(b.go), bad = !t ? 'нет такого поста' : ST[t.status];
+    return link(b.go, `«${b.t}» → #${b.go} ${t ? title(t) : ''}${bad ? ' · '+bad.toUpperCase() : ''}`);
+  }).join('');
+}
+function card(p, time){
+  const inc = incoming(p.id), flagged = D.todo.some(t => t[0] === 'now' && t[4].includes(p.id));
+  return `<div class="row"><div class="time">${esc(time)}</div><div>
+  <button class="card" data-post="${p.id}"><b>${esc(title(p))}</b><span class="sub">#${p.id}${media(p) ? ' · '+media(p) : ''}</span>
+  ${p.photos.length ? `<img class="thumb" data-fid="${esc(p.photos[0])}" alt="">` : ''}<span class="tags"><span class="tag ${p.track}">${TR[p.track]}</span>${ST[p.status] ? `<span class="tag off">${ST[p.status]}</span>` : ''}${flagged ? '<span class="tag bad">проверить</span>' : ''}</span></button>
+  ${p.b.length || inc.length ? `<div class="links">${outgoing(p)}${inc.map(i => i.id ? link(i.id, '← '+i.text) : `<span class="lk">← ${esc(i.text)}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+
+// расчёт как в боте (dueSql): вход = согласие на рассылку, ветка выбрана тогда же
+function schedule(at, br){
+  const list = D.posts.filter(p => p.kind === 'drip' && p.status === 'active' && (p.track === 'all' || p.track === br));
+  const due = new Map();
+  const midnight = Math.floor((at+MSK)/DAY)*DAY - MSK;
+  for (let pass = 0; pass < 4; pass++) for (const p of list) {
+    if (due.has(p.id)) continue;
+    let t;
+    if (p.mode === 'timer') t = at + p.delay*60;
+    else if (p.mode === 'after') { if (!due.has(p.after)) continue; t = due.get(p.after) + p.delay*60; }
+    else if (p.day === 0) t = at + p.delay*60;
+    else { const [h,m] = p.time.split(':').map(Number); t = midnight + p.day*DAY + h*3600 + m*60; }
+    due.set(p.id, t);
+  }
+  return list.filter(p => due.has(p.id)).map(p => ({p, t:due.get(p.id), day:Math.round((Math.floor((due.get(p.id)+MSK)/DAY)*DAY - MSK - midnight)/DAY)}))
+    .sort((a,b) => a.t - b.t || a.p.pos - b.p.pos || a.p.id - b.p.id);
+}
+const branchSeg = () => `<div class="seg branch" role="group" aria-label="Ветка">${[['course','Мини-курс'],['mat','Материалы'],['none','Без ветки']].map(([v,l]) => `<button data-br="${v}" aria-pressed="${V.br===v}">${l}</button>`).join('')}</div>`;
+
+function days(){
+  // для списка по дням берём вход в полдень: так видны паузы дня 0
+  const noon = Math.floor(D.at/DAY)*DAY + 12*3600 - MSK, items = schedule(noon, V.br);
+  const hello = D.repl.find(r => r.key === 'hello');
+  let h = '<h2>Вход</h2><div class="box">' + (hello ? `<div class="step">Приветствие после /start ${link(hello.post, '→ #'+hello.post)}</div>` : '') + D.steps.map(s => `<div class="step${s.off?' isoff':''}">${esc(s.name)}${s.off?' · выключен':''}${s.post?' '+link(s.post,'#'+s.post):''}</div>`).join('') + '</div>';
+  h += '<h2>Что в какой день</h2><div class="sub">День 0 — день входа. Время московское.</div>' + branchSeg();
+  let last = null;
+  for (const {p,t,day} of items) {
+    if (day !== last) { h += `<h2>${day === 0 ? 'День входа' : 'День '+day}</h2>`; last = day; }
+    const label = p.mode === 'after' ? `+${p.delay} мин` : day === 0 ? (p.mode === 'timer' || p.delay ? `+${p.delay} мин` : 'сразу') : p.time;
+    h += card(p, label);
+  }
+  const dates = D.posts.filter(p => p.kind === 'date' && p.status !== 'archived');
+  h += '<h2>Посты на дату</h2>' + (dates.some(p => p.status === 'active') ? '' : '<div class="sub">Включённых нет. Сами по себе эти посты не уйдут.</div>') + dates.map(p => card(p, p.run ? when(p.run).slice(8,10)+'.'+when(p.run).slice(5,7) : '—')).join('');
+  return h;
+}
+function person(){
+  const items = V.date ? schedule(Math.floor(Date.parse(V.date+':00Z')/1000) - MSK, V.br) : [];
+  let h = `<h2>Что получит человек</h2><label for="d">Когда вошёл (по Москве)</label><input id="d" type="datetime-local" value="${esc(V.date)}">` + branchSeg();
+  let last = '';
+  for (const {p,t} of items) { const d = dm(t); if (d !== last) { h += `<h2>${esc(d)}</h2>`; last = d; } h += card(p, when(t).slice(11,16)); }
+  if (D.cohort) h += '<p class="sub">Задана дата старта потока: этот расчёт её не учитывает.</p>';
+  return h + '<p class="sub">Расчёт по нынешним постам. Для тех, кто вошёл раньше создания поста, часть постов не придёт.</p>';
+}
+function todo(){
+  const G = {now:'Срочно', mid:'Поправить', ask:'Проверить, так ли задумано'};
+  return Object.entries(G).map(([k,l]) => `<h2>${l}</h2>` + D.todo.filter(t => t[0] === k).map(t => `<section class="todo ${k}"><h3>${esc(t[1])}</h3><p>${esc(t[2])}</p><p><b>Что сделать:</b> ${esc(t[3])}</p>${t[4].length ? `<div class="chips">${t[4].map(i => `<button class="chip" data-post="${i}">#${i}</button>`).join('')}</div>` : ''}</section>`).join('')).join('');
+}
+function all(){
+  return [['active','Включены'],['paused','На паузе'],['draft','Черновики'],['archived','Архив']].map(([s,l]) => { const x = D.posts.filter(p => p.status === s); return `<h2>${l} · ${x.length}</h2>` + x.map(p => card(p, p.kind === 'drip' ? 'д. '+p.day : p.kind === 'date' ? 'дата' : p.kind === 'node' ? 'ответ' : 'бонус')).join(''); }).join('');
+}
+function render(){
+  const keep = scrollY;
+  const tabs = [['days','По дням'],['person','По дате входа'],['todo','Доделать · '+D.todo.length],['all','Все посты']];
+  document.getElementById('app').innerHTML = `<main><h1>Таксики: что и когда выходит</h1><div class="sub">Данные на ${new Date(D.at*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})}. Пока только просмотр: бот отсюда не меняется.</div>
+  <div class="state"><span class="tag ${D.held ? 'bad' : 'mat'}">${D.held ? 'Автоотправки остановлены' : 'Автоотправки работают'}</span><span class="tag ${D.payPaused ? 'bad' : 'mat'}">${D.payPaused ? 'Оплата на паузе' : 'Оплата открыта'}</span><button class="chip" data-reload>Обновить</button></div>
+  <nav class="top"><div class="seg">${tabs.map(([v,l]) => `<button data-tab="${v}" aria-pressed="${V.tab===v}">${l}</button>`).join('')}</div></nav>${({days,person,todo,all})[V.tab]()}</main>`;
+  thumbs(document.getElementById('app'));
+  scrollTo(0, keep);
+}
+const dlg = document.getElementById('dlg');
+function open(id){
+  const p = P.get(id); if (!p) return;
+  const inc = incoming(id);
+  dlg.innerHTML = `<div class="dh"><h3 id="dt">#${p.id} · ${esc(KIND[p.kind])}${ST[p.status] ? ' · '+ST[p.status] : ''}</h3><button class="chip" data-close>Закрыть</button></div><div class="db">
+  ${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}<div class="sub">${TR[p.track]}${media(p) ? ' · '+media(p) : ''}${p.kind === 'drip' ? ' · день '+p.day : ''}</div><div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div>
+  ${p.b.length ? `<h2>Кнопки</h2><div class="links">${outgoing(p)}</div>` : ''}${inc.length ? `<h2>Сюда ведут</h2><div class="links">${inc.map(i => i.id ? link(i.id, i.text) : `<span class="lk">${esc(i.text)}</span>`).join('')}</div>` : ''}</div>`;
+  if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; thumbs(dlg);
+}
+document.addEventListener('click', e => {
+  if (e.target === dlg) return dlg.close();
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.close !== undefined) dlg.close();
+  else if (b.dataset.post) open(+b.dataset.post);
+  else if (b.dataset.tab) { V.tab = b.dataset.tab; render(); scrollTo(0,0); }
+  else if (b.dataset.br) { V.br = b.dataset.br; render(); }
+  else if (b.dataset.reload !== undefined) load();
+});
+document.addEventListener('change', e => { if (e.target.id === 'd') { V.date = e.target.value; render(); } });
+// превью картинок: только для админа, тем же запросом с подписью
+const URLS = new Map();
+function show(im){
+  const fid = im.dataset.fid;
+  if (!URLS.has(fid)) URLS.set(fid, fetch('/api/panel/file?id=' + encodeURIComponent(fid), {headers:{'x-init-data':INIT}}).then(r => r.ok ? r.blob() : null).then(b => b ? URL.createObjectURL(b) : '').catch(() => ''));
+  URLS.get(fid).then(u => { if (u) im.src = u; else im.remove(); });
+}
+// картинки грузим, только когда карточка почти на экране: постов много
+const SEEN = new IntersectionObserver(list => { for (const e of list) if (e.isIntersecting) { SEEN.unobserve(e.target); show(e.target); } }, {rootMargin:'300px'});
+function thumbs(root){ for (const im of root.querySelectorAll('img[data-fid]')) im.classList.contains('big') ? show(im) : SEEN.observe(im); }
+const note = (t, retry) => { document.getElementById('app').innerHTML = `<main><h1>Таксики: новая панель</h1><div class="todo">${esc(t)}${retry ? '<div class="chips"><button class="chip" data-reload>Попробовать ещё раз</button></div>' : ''}</div></main>`; };
+async function load(){
+  if (!INIT) return note('Откройте панель из бота: напишите /admin и нажмите «Новая панель».');
+  if (!D) note('Загружаю посты…');
+  try {
+    const r = await fetch('/api/panel/v2', {headers:{'x-init-data':INIT}});
+    const raw = await r.json();
+    if (!r.ok) return note(raw.error || 'Не получилось открыть панель.', true);
+    D = model(raw); D.todo = checks(D); P = new Map(D.posts.map(p => [p.id, p]));
+    if (!V.date) V.date = new Date((D.at+MSK+DAY)*1000).toISOString().slice(0,10)+'T12:00';
+    render();
+  } catch (e) { note('Нет связи с сервером.', true); }
+}
+load();
+</script></body></html>

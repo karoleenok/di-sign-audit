@@ -1,6 +1,9 @@
 // API панели админа (Telegram Mini App).
 // Вход: панель присылает initData от Telegram, мы проверяем подпись токеном бота
 // (так подделать вход нельзя) и что человек — админ.
+import { contentCopy } from './content-copy.js';
+import { isHeld } from './hold.js';
+import { isPayPaused } from './pay.js';
 import { postDelivery, personLog } from './delivery.js';
 import { cleanVideo } from './video.js';
 import { isAdmin, startContentEdit } from './admin.js';
@@ -77,6 +80,9 @@ export async function handlePanelApi(ctx, request, url) {
   ctx.userName = user.first_name;
   await loadCohorts(ctx.db);
   const path = url.pathname.replace(/^\/api\/panel/, '');
+
+  // новая панель, пока только чтение: посты и тексты по белому списку (без учеников, оплат и ключей)
+  if (path === '/v2' && request.method === 'GET') return json({ ...(await contentCopy(ctx.db, ctx.now)), held: await isHeld(ctx.db), payPaused: await isPayPaused(ctx.db) });
 
   // файл для поста: загрузить в Telegram и вернуть file_id (пост сохраняется отдельно)
   if (path === '/upload' && request.method === 'POST') {

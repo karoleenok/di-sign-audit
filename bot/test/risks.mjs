@@ -157,5 +157,27 @@ await check('пауза оплат: ни одним путём не создаё
   await press(2, 'pay:f:prof'); assert.equal(yk.length, 1, 'после открытия оплата не работает');
   globalThis.fetch = realFetch;
 });
+await check('новая панель: чужим закрыта, учеников и ключей не отдаёт, ничего не пишет', async () => {
+  const { handlePanelApi } = await import('../src/panel-api.js');
+  const crypto = await import('node:crypto');
+  const init = (uid) => {
+    const p = new URLSearchParams({ auth_date: String(NOW), user: JSON.stringify({ id: uid, first_name: 'a' }) });
+    const key = crypto.createHmac('sha256', 'WebAppData').update(env.BOT_TOKEN).digest();
+    p.set('hash', crypto.createHmac('sha256', key).update([...p].map(([k, v]) => `${k}=${v}`).sort().join('\n')).digest('hex'));
+    return p.toString();
+  };
+  const get = (h) => { const url = new URL('https://bot.test/api/panel/v2'); return handlePanelApi(C(), new Request(url, { headers: h }), url); };
+  assert.equal((await get({})).status, 401);
+  assert.equal((await get({ 'x-init-data': init(2) })).status, 403);
+  await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('paycfg', '{"secret":"СЕКРЕТ"}')`);
+  await db.run(`UPDATE users SET phone = '+79998887766' WHERE tg_id = 2`);
+  const before = (await db.first(`SELECT total_changes() AS n`)).n;
+  const r = await get({ 'x-init-data': init(100) });
+  assert.equal(r.status, 200);
+  const body = await r.text();
+  assert.ok(!body.includes('СЕКРЕТ') && !body.includes('79998887766') && !body.includes('paycfg'));
+  assert.ok(Array.isArray(JSON.parse(body).posts));
+  assert.equal((await db.first(`SELECT total_changes() AS n`)).n, before, 'панель что-то записала в базу');
+});
 console.log(fails.length ? `Не прошло: ${fails.length}` : 'Все проверки прошли');
 process.exit(fails.length ? 1 : 0);
