@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { nodeSqliteAdapter } from '../src/db-node.js';
 import { migrate } from '../src/schema.js';
 import { makeCtx, handleUpdate, tick } from '../src/core.js';
+import { isHeld } from '../src/hold.js';
+import { payTick } from '../src/pay.js';
 
 const calls = []; let delay = 0, die = null, msgId = 1;
 const fetchFn = async (url, init) => {
@@ -76,6 +78,32 @@ await check('/copy отдаёт посты и тексты без ученико
   for (const bad of ['+70000000001', 'Секретное', 'SECRETKEY', 'ВЛАДЕЛЕЦ', 'payintent', 'tg_id', 'created_by']) assert.ok(!b.includes(bad), 'в файле есть ' + bad);
   const j = JSON.parse(b);
   assert.ok(j.posts.length >= 3 && j.settings.some((x) => x.key === 'msg:hello'));
+});
+await check('стоп-кран: на работающей базе включается сам, на пустой — нет', async () => {
+  const mk = async (withUser) => {
+    const d = await nodeSqliteAdapter(':memory:'); await migrate(d);
+    await d.run(`DELETE FROM schema_version WHERE v = (SELECT MAX(v) FROM schema_version)`); await d.run(`DELETE FROM settings WHERE key = 'auto_hold'`);
+    if (withUser) await d.run(`INSERT INTO users (tg_id, created_at) VALUES (1, 1)`);
+    await migrate(d); return isHeld(d);
+  };
+  assert.equal(await mk(true), true); assert.equal(await mk(false), false);
+});
+await check('стоп-кран: ни постов, ни предложений оплаты; снять можно только с подтверждением', async () => {
+  const say = async (text) => handleUpdate(C(), { message: { message_id: 9, chat: { id: 100, type: 'private' }, from: { id: 100, first_name: 'a' }, text } });
+  await say('/autostop');
+  await post({ text: 'не должен уйти' });
+  await post({ kind: 'date', text: 'и этот', run_at: NOW - 5 });
+  await db.run(`UPDATE users SET sched_at = ? `, [NOW - 200000]);
+  await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('pay:broadcast', 'done')`);
+  const penv = { ...env, YK_SHOP_ID: '1', YK_SECRET: 's' };
+  const P = () => makeCtx({ db, env: penv, fetchFn, publicUrl: 'https://bot.test', now: NOW });
+  calls.length = 0; await tick(C(), 600); await payTick(P());
+  assert.deepEqual(calls.filter((c) => [1, 2, 3].includes(c.body.chat_id)), [], 'ученикам что-то ушло');
+  calls.length = 0; await say('/autostart');
+  assert.ok(await isHeld(db), 'снялся без подтверждения');
+  assert.match(calls.at(-1).body.text, /не меньше [1-9]/);
+  await say('/autostart yes'); assert.equal(await isHeld(db), false);
+  calls.length = 0; await tick(C(), 600); assert.ok(sends(1, 'не должен уйти') === 1);
 });
 console.log(fails.length ? `Не прошло: ${fails.length}` : 'Все проверки прошли');
 process.exit(fails.length ? 1 : 0);

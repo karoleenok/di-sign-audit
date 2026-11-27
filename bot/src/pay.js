@@ -11,6 +11,7 @@ import { nowSec } from './time.js';
 import { envAdmins } from './admin.js';
 import { withPay } from './paycfg.js';
 import { say, btn, msg as msgText, postOf } from './msgs.js';
+import { isHeld } from './hold.js';
 import { setUState } from './users.js';
 
 const API = 'https://api.yookassa.ru/v3';
@@ -483,8 +484,11 @@ export async function payTick(ctx) {
   const pend = await ctx.db.all(`SELECT id FROM payments WHERE status = 'pending' AND created_at < ? AND created_at > ? LIMIT 15`, [now - 120, now - 3 * 3600]);
   for (const p of pend) await checkPayment(ctx, p.id).catch((e) => console.error('pay check', e.message));
 
+  // стоп-кран: сами ничего не рассылаем; приём оплат и файлы админам работают
+  const held = await isHeld(ctx.db);
+
   // 2) рассылка предложения (запускается командой /payoffer), по 150 человек за минуту
-  const bc = await ctx.db.first(`SELECT value FROM settings WHERE key = 'pay:broadcast'`);
+  const bc = held ? null : await ctx.db.first(`SELECT value FROM settings WHERE key = 'pay:broadcast'`);
   if (bc && bc.value === 'on') {
     const list = await ctx.db.all(
       `SELECT * FROM users WHERE status = 'active' AND paid1_at IS NULL AND (pay_flags IS NULL OR pay_flags NOT LIKE '%offer%') LIMIT 150`);
@@ -519,7 +523,7 @@ export async function payTick(ctx) {
   }
 
   // 3) за день до старта: ссылки в кампус и список для выдачи доступов
-  if (now >= c.inviteAt && now < c.start + 14 * 86400) {
+  if (!held && now >= c.inviteAt && now < c.start + 14 * 86400) {
     const paid = await ctx.db.all(`SELECT * FROM users WHERE paid_full_at IS NOT NULL AND (pay_flags IS NULL OR pay_flags NOT LIKE '%campus%')`);
     for (const u of paid) {
       if (!ctx.env.CAMPUS_CHAT_ID) break;

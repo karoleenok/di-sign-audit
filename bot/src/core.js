@@ -9,6 +9,7 @@ import { sendPost, dueUsers, recordDeliveries, loadDocs, isStreamPost, loadCohor
 import { btn } from './msgs.js';
 import { onPayCallback, payAdminCommand, sendOffer, payReturned, payEntry } from './pay.js';
 import { loadCfg, MENU_TEXT } from './appcfg.js';
+import { isHeld } from './hold.js';
 
 export function makeCtx({ db, env, publicUrl, fetchFn, now }) {
   const tg = makeTg({ token: env.BOT_TOKEN, root: env.TG_API_ROOT, relayKey: env.TG_RELAY_KEY, fetchFn });
@@ -94,6 +95,7 @@ async function runTick(ctx, budget, queryBudget) {
   await ctx.db.run(`INSERT INTO settings (key, value) VALUES ('last_tick', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(now)]);
   const pause = await ctx.db.first(`SELECT value FROM settings WHERE key = 'pause_until'`);
   if (pause && +pause.value > now) return { sent: 0, paused: true };
+  if (await isHeld(ctx.db)) return { sent: 0, held: true };
   await loadCohorts(ctx.db); // даты «Старт потока»: раз за запуск
 
   const posts = await ctx.db.all(
