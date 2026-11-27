@@ -105,5 +105,25 @@ await check('стоп-кран: ни постов, ни предложений �
   await say('/autostart yes'); assert.equal(await isHeld(db), false);
   calls.length = 0; await tick(C(), 600); assert.ok(sends(1, 'не должен уйти') === 1);
 });
+await check('оферта на оплате: та же ссылка, что в документах бота, во всех трёх местах', async () => {
+  const pay = await import('../src/pay.js');
+  const NEW = 'https://docs.example.com/oferta/';
+  await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('doc:offer', ?)`, [NEW]);
+  const P = () => makeCtx({ db, env: { ...env, YK_SHOP_ID: '1', YK_SECRET: 's' }, fetchFn, publicUrl: 'https://bot.test', now: NOW });
+  const q = (data) => ({ id: 'c', data, from: { id: 1 }, message: { message_id: 5, chat: { id: 1, type: 'private' } } });
+  calls.length = 0; await pay.onPayCallback(P(), q('pay:t:prof'));
+  let all = JSON.stringify(calls.map((c) => c.body));
+  assert.ok(all.includes(`"url":"${NEW}"`), 'на экране тарифа нет новой ссылки');
+  assert.ok(!all.includes('/oferta"') && !all.includes('web_app'), 'осталась старая кнопка');
+  calls.length = 0; await pay.onPayCallback(P(), q('pay:o'));
+  all = JSON.stringify(calls.map((c) => c.body));
+  assert.ok(all.includes('Оферта: ' + NEW) && !all.includes('33'), 'старая кнопка прислала старый текст');
+  assert.equal(await pay.externalOffer(P()), NEW);
+  for (const bad of ['https://bot.test/oferta', 'http://docs.example.com/o', '']) {
+    await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('doc:offer', ?)`, [bad]);
+    assert.equal(await pay.externalOffer(P()), '', 'не должно перенаправлять: ' + bad);
+  }
+  await db.run(`DELETE FROM settings WHERE key = 'doc:offer'`);
+});
 console.log(fails.length ? `Не прошло: ${fails.length}` : 'Все проверки прошли');
 process.exit(fails.length ? 1 : 0);

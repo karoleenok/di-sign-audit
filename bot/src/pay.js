@@ -12,6 +12,7 @@ import { envAdmins } from './admin.js';
 import { withPay } from './paycfg.js';
 import { say, btn, msg as msgText, postOf } from './msgs.js';
 import { isHeld } from './hold.js';
+import { loadDocs } from './posts.js';
 import { setUState } from './users.js';
 
 const API = 'https://api.yookassa.ru/v3';
@@ -98,7 +99,23 @@ async function offerKb(ctx) {
   };
   return { inline_keyboard: [await row('rector', 'С ректором'), await row('prof', 'С профессором')] };
 }
-const ofertaUrl = (ctx) => (ctx.publicUrl || '') + '/oferta';
+// Оферта одна на весь бот: та же ссылка, что в панели («Документы»). Своя страница /oferta остаётся запасной,
+// пока в панели пусто или ссылка не https.
+export async function externalOffer(ctx) {
+  const v = String((await loadDocs(ctx)).offer || '').trim();
+  let u; try { u = new URL(v); } catch { return ''; }
+  let own = ''; try { own = new URL(ctx.publicUrl || ctx.env.PUBLIC_URL).host; } catch { /* адрес сервера не задан */ }
+  return u.protocol === 'https:' && u.host !== own ? u.href : '';
+}
+const ofertaUrl = async (ctx) => (await externalOffer(ctx)) || (ctx.publicUrl || '') + '/oferta';
+// внешнюю ссылку открываем обычной кнопкой: web_app дописал бы к адресу данные ученика из Telegram
+async function ofertaButton(ctx) {
+  const text = await btn(ctx, 'payBtnOferta');
+  const ext = await externalOffer(ctx);
+  if (ext) return { text, url: ext };
+  const own = await ofertaUrl(ctx);
+  return /^https:/.test(own) ? { text, web_app: { url: own } } : { text, callback_data: 'pay:o' };
+}
 const cap = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
 // Отправить сообщение; если можно, превращаем в него предыдущее (одно сообщение вместо двух)
 async function sayOrEdit(ctx, id, mid, key, vars, extra = {}) {
@@ -174,6 +191,8 @@ export async function onPayCallback(ctx, cq) {
 
 // Оферта прямо в чате: не зависит от ссылки и браузера
 async function sendOferta(ctx, id) {
+  const ext = await externalOffer(ctx);
+  if (ext) return ctx.tg.call('sendMessage', { chat_id: id, text: 'Оферта: ' + ext });
   let html = '';
   try { html = await (await import('node:fs/promises')).readFile(new URL('../docs/oferta.html', import.meta.url), 'utf8'); } catch { /* нет файла */ }
   let dd = '19.11.2026';
@@ -183,7 +202,7 @@ async function sendOferta(ctx, id) {
     .replace(/<h[12][^>]*>/g, '\n\n').replace(/<\/(h[12]|p|ul)>/g, '\n').replace(/<li>/g, '• ').replace(/<\/li>/g, '\n')
     .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')
     .replace(/\n{3,}/g, '\n\n').trim();
-  if (!body) return ctx.tg.call('sendMessage', { chat_id: id, text: 'Оферта: ' + ofertaUrl(ctx) });
+  if (!body) return ctx.tg.call('sendMessage', { chat_id: id, text: 'Оферта: ' + await ofertaUrl(ctx) });
   const parts = []; let cur = '';
   for (const para of body.split('\n\n')) { if ((cur + '\n\n' + para).length > 3800 && cur) { parts.push(cur); cur = para; } else cur = cur ? cur + '\n\n' + para : para; }
   if (cur) parts.push(cur);
@@ -195,10 +214,10 @@ async function showTariff(ctx, u, id, t) {
   if ((await seatsLeft(ctx, t, id)) < 1) return soldOut(ctx, id, t);
   const total = priceNow(t, ctx.now, ctx.env);
   return say(ctx, id, 'payTariff',
-    { тариф: TARIFFS[t].title, сумма: rub(total), о_тарифе: cap(TARIFFS[t].about), условия: bnplLine(ctx), оферта: ofertaUrl(ctx), имя: nm(u) },
+    { тариф: TARIFFS[t].title, сумма: rub(total), о_тарифе: cap(TARIFFS[t].about), условия: bnplLine(ctx), оферта: await ofertaUrl(ctx), имя: nm(u) },
     { reply_markup: { inline_keyboard: [
       [{ text: await btn(ctx, 'payBtnGo', { сумма: rub(total) }), callback_data: `pay:f:${t}` }],
-      [{ text: await btn(ctx, 'payBtnOferta'), ...(/^https:/.test(ofertaUrl(ctx)) ? { web_app: { url: ofertaUrl(ctx) } } : { callback_data: 'pay:o' }) }],
+      [await ofertaButton(ctx)],
       [{ text: await btn(ctx, 'payBtnBack'), callback_data: 'pay:back' }],
     ] }, link_preview_options: { is_disabled: true } });
 }
@@ -296,10 +315,10 @@ async function giveLink(ctx, cq, ack, u, part, amount, mid = null) {
       [p.id, id, u.tariff, part, amount, p.url, ctx.now]);
   }
   await ack();
-  return sayOrEdit(ctx, id, mid, 'payLink', { сумма: rub(amount), тариф: TARIFFS[u.tariff].title, оферта: ofertaUrl(ctx), имя: nm(u) },
+  return sayOrEdit(ctx, id, mid, 'payLink', { сумма: rub(amount), тариф: TARIFFS[u.tariff].title, оферта: await ofertaUrl(ctx), имя: nm(u) },
     { link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [
       [{ text: await btn(ctx, 'payBtnLink', { сумма: rub(amount) }), url: p.url }],
-      [{ text: await btn(ctx, 'payBtnOferta'), ...(/^https:/.test(ofertaUrl(ctx)) ? { web_app: { url: ofertaUrl(ctx) } } : { callback_data: 'pay:o' }) }],
+      [await ofertaButton(ctx)],
     ] } });
 }
 

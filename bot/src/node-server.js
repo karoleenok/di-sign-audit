@@ -31,7 +31,7 @@ import { archiveOldDates } from './posts.js';
 import PANEL, { BUILD } from './panel-html.js';
 import { filePage, mimeOf, kindOf } from './filepage.js';
 import { watchRoute } from './watch-route.js';
-import { onYkNotify, payTick, conf } from './pay.js';
+import { onYkNotify, payTick, conf, externalOffer } from './pay.js';
 import { withPay } from './paycfg.js';
 
 const env = process.env;
@@ -188,6 +188,11 @@ const server = http.createServer(async (req, res) => {
     }
     // открытые страницы документов (политика, согласие) — лежат в bot/docs
     if (url.pathname === '/policy' || url.pathname === '/consent' || url.pathname === '/oferta') {
+      // старые кнопки в чатах ведут на /oferta: отправляем на действующую редакцию
+      if (url.pathname === '/oferta') {
+        let ext = ''; try { ext = await externalOffer(ctxFor()); } catch (e) { console.error(e); }
+        if (ext) { res.writeHead(302, { location: ext, 'cache-control': 'no-store' }); return res.end(); }
+      }
       const f = new URL('../docs/' + url.pathname.slice(1) + '.html', import.meta.url);
       let html = fs.readFileSync(f, 'utf8');
       if (html.includes('{{ПРЕДЗАПИСЬ_ДО}}')) {
