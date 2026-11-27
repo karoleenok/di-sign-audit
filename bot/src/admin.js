@@ -516,7 +516,7 @@ async function addAdmin(ctx, id, arg) {
   const u = await ctx.db.first(`SELECT first_name FROM users WHERE tg_id = ?`, [n]);
   await ctx.db.run(`INSERT OR IGNORE INTO admins (tg_id, name, added_at) VALUES (?, ?, ?)`, [n, u ? u.first_name : null, ctx.now]);
   await ctx.tg.call('setMyCommands', { commands: await adminCommands(ctx), scope: { type: 'chat', chat_id: n } }).catch(() => {});
-  await ctx.tg.call('sendMessage', { chat_id: n, text: 'Тебе выдали права админа бота 🐾 Команды: /help' }).catch(() => {});
+  await ctx.tg.call('sendMessage', { chat_id: n, text: 'Тебе выдали права админа бота. Команды: /help' }).catch(() => {});
   return say(ctx, id, `Готово: ${n} теперь админ.`);
 }
 async function delAdmin(ctx, id, arg) {

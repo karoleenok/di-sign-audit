@@ -150,7 +150,7 @@ export async function stepRuns(ctx, budget = 10) {
     }
     if (queue.every((x) => sent.has(x.p.id))) {
       await ctx.db.run(`UPDATE test_runs SET status = 'done' WHERE id = ?`, [run.id]);
-      await ctx.tg.call('sendMessage', { chat_id: run.admin_id, text: '⏩ Ускоренный тест закончен — это вся лента 🐾' }).catch(() => {});
+      await ctx.tg.call('sendMessage', { chat_id: run.admin_id, text: '⏩ Ускоренный тест закончен — это вся лента.' }).catch(() => {});
     }
   }
 }

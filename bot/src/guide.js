@@ -16,7 +16,7 @@ export const GUIDE_MENU = [
 
 export const GUIDE = {
   menu:
-    `<b>Памятка админа Di Sign University 🐾</b>\n\n` +
+    `<b>Памятка админа Di Sign University</b>\n\n` +
     `Здесь всё о боте: как он работает, как делать посты и что выкладывать. Выбери раздел.\n\n` +
     `Быстрые команды: /admin — панель · /texts — тексты бота · /new — пост · /posts — все посты · /stats — цифры · /check — проверка · /cancel — отменить`,
 
