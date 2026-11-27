@@ -61,5 +61,21 @@ await check('после включения ответа та же кнопка �
   assert.equal(sends(1, 'ответ'), 1);
   assert.ok(calls.some((c) => c.method === 'editMessageReplyMarkup'));
 });
+await check('/copy отдаёт посты и тексты без учеников, оплат и ключей; ученику не отдаёт', async () => {
+  await db.run(`UPDATE users SET phone = '+70000000001', contact_name = 'Секретное Имя' WHERE tg_id = 1`);
+  await db.run(`UPDATE posts SET created_by = 100`);
+  for (const [k, v] of [['msg:hello', '{"text":"привет"}'], ['pay:cfg', 'SECRETKEY'], ['doc:owner', 'ВЛАДЕЛЕЦ'], ['payintent:1', 'x']]) await db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, [k, v]);
+  const files = [];
+  const copy = async (from) => {
+    const c = C(); c.tg.upload = async (method, form) => { files.push({ chat: form.get('chat_id'), body: await form.get('document').text() }); return {}; };
+    await handleUpdate(c, { message: { message_id: 9, chat: { id: from, type: 'private' }, from: { id: from, first_name: 'u' }, text: '/copy' } });
+  };
+  await copy(1); assert.equal(files.length, 0, 'ученику отдали файл');
+  await copy(100); assert.equal(files.length, 1, 'админу файл не пришёл'); assert.equal(files[0].chat, '100');
+  const b = files[0].body;
+  for (const bad of ['+70000000001', 'Секретное', 'SECRETKEY', 'ВЛАДЕЛЕЦ', 'payintent', 'tg_id', 'created_by']) assert.ok(!b.includes(bad), 'в файле есть ' + bad);
+  const j = JSON.parse(b);
+  assert.ok(j.posts.length >= 3 && j.settings.some((x) => x.key === 'msg:hello'));
+});
 console.log(fails.length ? `Не прошло: ${fails.length}` : 'Все проверки прошли');
 process.exit(fails.length ? 1 : 0);

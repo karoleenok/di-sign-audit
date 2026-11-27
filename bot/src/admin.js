@@ -4,6 +4,7 @@ import { parseTime, parseWhen, fmtTime, fmtWhen } from './time.js';
 import { GUIDE, GUIDE_MENU } from './guide.js';
 import { MSG, MSG_GROUPS, msgInfo, loadMsgs, saveMsg, resetMsg, setMsgMedia, canMedia, say as sayMsg, msg as msgText, adminCommands } from './msgs.js';
 import { LEVELS } from './texts.js';
+import { sendContentCopy } from './content-copy.js';
 
 const kb = (rows) => ({ inline_keyboard: rows });
 const say = (ctx, id, text, extra = {}) => ctx.tg.call('sendMessage', { chat_id: id, text, link_preview_options: { is_disabled: true }, ...extra });
@@ -73,6 +74,7 @@ export async function onAdminCommand(ctx, msg, cmd, arg) {
     case 'addadmin': return addAdmin(ctx, id, arg);
     case 'deladmin': return delAdmin(ctx, id, arg);
     case 'check': return check(ctx, id);
+    case 'copy': return sendContentCopy(ctx, id).then(() => true, () => say(ctx, id, 'Не получилось отправить файл. Попробуй ещё раз через минуту.'));
     case 'texts': return textsMenu(ctx, id);
     case 'admin': case 'panel': return panelLink(ctx, id);
     case 'game': case 'workshop': return gameLink(ctx, id);
