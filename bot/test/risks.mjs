@@ -1,7 +1,7 @@
 // Два риска: повторная отправка и кнопка на неготовый пост. Фейковый Telegram, база в памяти.
 import assert from 'node:assert/strict';
 import { nodeSqliteAdapter } from '../src/db-node.js';
-import { migrate } from '../src/schema.js';
+import { migrate, MIGRATIONS } from '../src/schema.js';
 import { makeCtx, handleUpdate, tick } from '../src/core.js';
 import { isHeld } from '../src/hold.js';
 import { payTick } from '../src/pay.js';
@@ -82,7 +82,7 @@ await check('/copy отдаёт посты и тексты без ученико
 await check('стоп-кран: на работающей базе включается сам, на пустой — нет', async () => {
   const mk = async (withUser) => {
     const d = await nodeSqliteAdapter(':memory:'); await migrate(d);
-    await d.run(`DELETE FROM schema_version WHERE v = (SELECT MAX(v) FROM schema_version)`); await d.run(`DELETE FROM settings WHERE key = 'auto_hold'`);
+    await d.run(`DELETE FROM schema_version WHERE v > ?`, [MIGRATIONS.findIndex((m) => String(m).includes('auto_hold'))]); await d.run(`DELETE FROM settings WHERE key = 'auto_hold'`);
     if (withUser) await d.run(`INSERT INTO users (tg_id, created_at) VALUES (1, 1)`);
     await migrate(d); return isHeld(d);
   };

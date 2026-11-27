@@ -193,6 +193,12 @@ export const MIGRATIONS = [
   ],
   // стоп-кран автоматических отправок: включается один раз на работающей базе (есть ученики), на пустой — нет. Снять: /autostart
   [`INSERT OR IGNORE INTO settings (key, value) SELECT 'auto_hold', '1' WHERE EXISTS (SELECT 1 FROM users)`],
+  // разовая уборка 28.11 по просьбе админа: дубли и устаревшие посты в архив, шаг отзыва выключен (бонус убрали).
+  // Совпадать должны и номер, и время создания: на другой базе ничего не изменится. Вернуть: панель → архив.
+  [
+    `UPDATE posts SET status = 'archived' WHERE (id = 9 AND created_at = 1793478943) OR (id = 12 AND created_at = 1793488904) OR (id = 37 AND created_at = 1795009716) OR (id = 39 AND created_at = 1795009810) OR (id = 41 AND created_at = 1795009990) OR (id = 42 AND created_at = 1795010047) OR (id = 46 AND created_at = 1795018186) OR (id = 47 AND created_at = 1795018362) OR (id = 48 AND created_at = 1795022004)`,
+    `UPDATE settings SET value = json_insert(value, '$[#]', 'fbOffer') WHERE key = 'flow:off' AND value NOT LIKE '%"fbOffer"%' AND EXISTS (SELECT 1 FROM posts WHERE id = 9 AND created_at = 1793478943)`,
+  ],
 ];
 
 // Обновить базу при первом запуске после выкладки новой версии (один раз на процесс)
