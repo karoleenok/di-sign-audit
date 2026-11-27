@@ -72,7 +72,18 @@ export async function handleUpdate(ctx, upd) {
 // ---------- расписание: запускается раз в минуту ----------
 // budget — сколько запросов к Telegram можно сделать за один запуск
 // (на бесплатном Cloudflare лимит 50 на запуск, оставляем запас)
+// Пока идёт один запуск, следующий не начинается: иначе оба берут тех же людей и пост приходит дважды.
+const ticking = new WeakSet();
+
 export async function tick(ctx, budget, queryBudget) {
+  const key = ctx.db;
+  if (ticking.has(key)) return { sent: 0, busy: true };
+  ticking.add(key);
+  try { return await runTick(ctx, budget, queryBudget); }
+  finally { ticking.delete(key); }
+}
+
+async function runTick(ctx, budget, queryBudget) {
   const now = ctx.now;
   // считаем запросы к базе: на бесплатном Cloudflare их число за запуск ограничено
   let q = 0;
@@ -122,8 +133,10 @@ export async function tick(ctx, budget, queryBudget) {
         else { stop = true; break; } // нет связи — попробуем в следующую минуту
       }
       left -= per;
+      // на своём сервере отмечаем каждую отправку сразу: перезапуск посреди рассылки не приведёт к повтору всей пачки
+      if (!queryBudget) await recordDeliveries(ctx.db, p.id, rows.splice(0), now);
     }
-    await recordDeliveries(ctx.db, p.id, rows, now);
+    await recordDeliveries(ctx.db, p.id, rows, now); // на Cloudflare — пачкой (лимит запросов); здесь же остаток после ошибки
     if (stop) { cutShort = true; break; }
   }
   if (posts.length) await ctx.db.run(`INSERT INTO settings (key, value) VALUES ('tick_pos', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(cutShort ? (start + Math.max(done, 1)) % posts.length : 0)]);

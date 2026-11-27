@@ -785,6 +785,18 @@ export async function onUserCommand(ctx, msg, cmd) {
   return say(ctx, id, 'unknown');
 }
 
+// кнопка ведёт на пост, которого ученик получить не может: предупреждаем админов, не чаще раза в сутки на кнопку
+async function notifyBrokenButton(ctx, postId, b, userId) {
+  const k = `gobroken:${postId}:${b.go}`;
+  const fresh = await ctx.db.run(
+    `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(settings.value AS INTEGER) <= ?`,
+    [k, String(ctx.now), ctx.now - 86400]);
+  if (!fresh.changes) return;
+  const ids = new Set([...String(ctx.env.ADMIN_IDS || '').split(/[\s,;]+/).filter(Boolean).map(Number), ...(await ctx.db.all(`SELECT tg_id FROM admins`)).map((r) => r.tg_id)]);
+  const text = `⚠️ Кнопка «${b.text}» в посте #${postId} ведёт на пост #${b.go}, а он не готов (выключен, черновик или удалён). Ученик нажал и ничего не получил.\nПроверьте пост #${b.go} в /posts.`;
+  for (const a of ids) if (a !== userId) await ctx.tg.call('sendMessage', { chat_id: a, text: text.slice(0, 4000) }).catch(() => {});
+}
+
 // ---------- кнопка «открыть пост» ----------
 // go:<пост с кнопкой>:<ряд>-<кнопка> -> бот присылает пост, на который ведёт кнопка.
 // Если у поста включено «кнопки-выбор» — после нажатия под ним остаётся только выбранный вариант с ✓.
@@ -802,18 +814,23 @@ async function onGo(ctx, cq, u, answer) {
     `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(settings.value AS INTEGER) <= ?`,
     [k, String(ctx.now), ctx.now - 3]);
   if (!fresh.changes) return answer();
-  await answer();
+  const admin = await isAdmin(ctx, id);
+  let target = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [+b.go]);
+  const ready = target && target.status !== 'archived' && (target.status === 'active' || admin);
+  target = ready ? await resolveFork(ctx, id, target) : null;
+  if (target) await answer();
+  else {
+    // ответ не готов: говорим об этом ученику, кнопки не трогаем, чтобы он мог нажать позже
+    const t = (await msgText(ctx, 'goNotReady')).text.slice(0, 190);
+    await ctx.tg.call('answerCallbackQuery', { callback_query_id: cq.id, text: t, show_alert: true }).catch(() => {});
+  }
   await ctx.db.run(`INSERT INTO clicks (post_id, tg_id, btn, at) VALUES (?, ?, ?, ?)`, [src.id, id, b.text, ctx.now]);
+  if (!target) return notifyBrokenButton(ctx, src.id, b, id);
   const mid = cq.message && cq.message.message_id;
   if (src.once && mid) {
     const kb = { inline_keyboard: [[{ text: '✓ ' + b.text, callback_data: 'go:done' }]] };
     await ctx.tg.call('editMessageReplyMarkup', { chat_id: id, message_id: mid, reply_markup: kb }).catch(() => {});
   }
-  let target = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [+b.go]);
-  const admin = await isAdmin(ctx, id);
-  if (!target || target.status === 'archived' || (target.status !== 'active' && !admin)) return;
-  target = await resolveFork(ctx, id, target);
-  if (!target) return;
   try {
     await sendPost(ctx.tg, id, target, { uid: id, publicUrl: ctx.publicUrl, arrow: await btn(ctx, 'buttonsArrow'), docs: await loadDocs(ctx) });
     // отметка «получил»: от неё считаются посты «после этого поста»
