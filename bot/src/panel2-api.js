@@ -4,7 +4,7 @@ import { contentCopy } from './content-copy.js';
 import { isHeld } from './hold.js';
 import { isPayPaused } from './pay.js';
 import { FLOW_STEPS, previewStep } from './users.js';
-import { loadMsgs, msgInfo } from './msgs.js';
+import { loadMsgs, msgInfo, buttonKeys, APP_BTNS, refreshAppMenu } from './msgs.js';
 import { snapPost, sendPost, loadDocs } from './posts.js';
 import { startContentEdit } from './admin.js';
 import { cleanButtons } from './panel-api.js';
@@ -81,13 +81,19 @@ async function msgNow(ctx, key) {
 }
 
 // кнопки, которые бот ставит на шаге сам: «проигрываем» шаг без поста и своих кнопок и ничего не отправляем
+// Вместо надписи подставляем метку с ключом: так знаем, какую именно надпись менять
+const MARK = /\u0001(\w+)\u0002/;
 async function builtinRows(ctx, key) {
-  await loadMsgs(ctx);
+  const all = await loadMsgs(ctx);
   const got = [];
-  const fake = { ...ctx, userName: 'Имя', _msgx: { ...(ctx._msgx || {}), [key]: {} },
+  const marks = Object.fromEntries(buttonKeys().map((b) => [b.key, { text: `\u0001${b.key}\u0002`, entities: [] }]));
+  const fake = { ...ctx, userName: 'Имя', _msgs: { ...all, ...marks }, _msgx: { ...(ctx._msgx || {}), [key]: {} },
     tg: { call: async (m, p) => { const kb = p && p.reply_markup && p.reply_markup.inline_keyboard; if (kb) got.push(...kb); return { message_id: 0 }; } } };
   try { await previewStep(fake, 0, key, { first_name: 'Имя', username: 'ник', track: 'course' }); } catch { return []; }
-  return got.map((row) => row.map((b) => ({ text: b.text })));
+  return got.map((row) => row.map((b) => {
+    const m = MARK.exec(b.text);
+    return m ? { k: m[1], tail: b.text.slice(m.index + m[0].length) } : { text: b.text };
+  }));
 }
 
 async function state(ctx) {
@@ -104,6 +110,8 @@ async function state(ctx) {
     const m = await msgNow(ctx, key);
     entry.push({ key, links: J(await rawSetting(ctx.db, 'msgx:' + key), {}).links || [], title: m.title, text: m.text, md: toMarkup(m.text, m.entities), lock: lockReason(m.text, m.entities), post: (ctx._msgx && ctx._msgx[key] && ctx._msgx[key].post) || null, builtin: await builtinRows(ctx, key) });
   }
+  const buttons = [];
+  for (const b of buttonKeys()) buttons.push({ ...b, text: (await msgNow(ctx, b.key)).text });
   const changes = [];
   const STATUS = { active: 'включён', paused: 'пауза', draft: 'черновик', archived: 'архив' };
   for (const [id, c] of Object.entries(draft.posts)) {
@@ -123,13 +131,13 @@ async function state(ctx) {
   for (const key of new Set([...Object.keys(draft.msgs), ...Object.keys(draft.links)])) {
     const m = await msgNow(ctx, key), t = draft.msgs[key], l = draft.links[key];
     const rows = [];
-    if (t) rows.push(['Текст', t.before, t.md]);
+    if (t) rows.push([t.label ? 'Надпись на кнопке' : 'Текст', t.before, t.md]);
     if (l) rows.push(['Кнопки под сообщением', describe(J(l.base, {}).links || []), describe(l.rows)]);
     const stale = (!!t && m.raw !== t.base) || (!!l && (await rawSetting(ctx.db, 'msgx:' + key)) !== l.base);
     changes.push({ key, name: m.title, rows, stale });
   }
   const docs = (await ctx.db.all(`SELECT key FROM settings WHERE key IN ('doc:policy', 'doc:consent', 'doc:offer') AND value NOT IN ('', '""')`)).map((r) => r.key.slice(4));
-  return { ...copy, edit, entry, draft: { posts: Object.fromEntries(Object.entries(draft.posts).map(([id, c]) => [id, { ...c.set, md: toMarkup(c.set.text ?? c.base.text, J(c.set.entities ?? c.base.entities, [])) }])), msgs: Object.fromEntries(Object.entries(draft.msgs).map(([k, c]) => [k, c.md])), links: Object.fromEntries(Object.entries(draft.links).map(([k, c]) => [k, c.rows])) },
+  return { ...copy, edit, entry, buttons, draft: { posts: Object.fromEntries(Object.entries(draft.posts).map(([id, c]) => [id, { ...c.set, md: toMarkup(c.set.text ?? c.base.text, J(c.set.entities ?? c.base.entities, [])) }])), msgs: Object.fromEntries(Object.entries(draft.msgs).map(([k, c]) => [k, c.md])), links: Object.fromEntries(Object.entries(draft.links).map(([k, c]) => [k, c.rows])) },
     docs,
     changes, canRevert: !!(await ctx.db.first(`SELECT 1 AS x FROM settings WHERE key = 'v2:last'`)), held: await isHeld(ctx.db), payPaused: await isPayPaused(ctx.db) };
 }
@@ -229,6 +237,26 @@ async function draftMsg(ctx, body, user) {
   return ok({ ok: true, created });
 }
 
+// новые надписи на кнопках бота: действие кнопки не меняется, меняется только то, что на ней написано
+async function draftNames(ctx, names) {
+  const known = new Set(buttonKeys().map((b) => b.key));
+  const list = Object.entries(names && typeof names === 'object' ? names : {});
+  const draft = await loadDraft(ctx.db);
+  for (const [key, value] of list) {
+    if (!known.has(key)) return fail('Такой кнопки нет');
+    const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+    const m = await msgNow(ctx, key);
+    if (!text) return fail(`Напишите надпись: ${m.title}`);
+    if (text.length > 64) return fail(`Надпись длиннее 64 знаков: ${m.title}`);
+    const prev = draft.msgs[key];
+    const before = prev ? prev.before : m.text;
+    if (text === before) delete draft.msgs[key];
+    else draft.msgs[key] = { md: text, before, base: prev ? prev.base : m.raw, label: true };
+  }
+  await saveDraft(ctx.db, draft);
+  return ok({ ok: true, created: [] });
+}
+
 // всё применяется одним разом: либо все правки, либо ни одной
 function atomic(raw, fn) {
   raw.exec('BEGIN IMMEDIATE');
@@ -252,7 +280,8 @@ async function publish(ctx, user) {
   const msgs = {};
   for (const [key, c] of Object.entries(draft.msgs)) {
     const m = await msgNow(ctx, key);
-    const f = fromMarkup(c.md, m.text, m.entities);
+    // надпись кнопки — обычная строка, разметку в ней не разбираем
+    const f = c.label ? { text: c.md, entities: [] } : fromMarkup(c.md, m.text, m.entities);
     msgs[key] = { base: c.base, next: JSON.stringify({ text: f.text, entities: f.entities, ...(m.media ? { media: m.media } : {}) }) };
   }
   for (const [id, c] of Object.entries(draft.posts)) if ('text' in c.set || 'entities' in c.set) await snapPost(ctx, +id, user.id, user.first_name);
@@ -279,6 +308,7 @@ async function publish(ctx, user) {
     raw.prepare(`DELETE FROM undo_log`).run(); // иначе «Отменить» в старой панели вернёт снимок без этих правок
     return {};
   });
+  if (!r.stale && APP_BTNS.some((k) => msgs[k])) refreshAppMenu(ctx);
   if (r.stale) return fail(`Пока вы правили, это изменили в другом месте: ${r.stale.join(', ')}. Ничего не опубликовано. Уберите эти правки из черновика и сделайте заново.`, 409);
   return ok({ ok: true, published: n });
 }
@@ -298,10 +328,11 @@ async function revert(ctx) {
     for (const [key, c] of Object.entries(last.links || {})) put(raw, 'msgx:' + key, c.before);
     put(raw, 'v2:last', null);
     raw.prepare(`DELETE FROM undo_log`).run();
-    return {};
+    return { menu: APP_BTNS.some((k) => last.msgs[k]) };
   });
   if (r.none) return fail('Возвращать нечего');
   if (r.abort) return fail('После публикации эти посты уже меняли. Вернуть автоматически нельзя.', 409);
+  if (r.menu) refreshAppMenu(ctx);
   return ok();
 }
 
@@ -321,6 +352,7 @@ async function rewrite(ctx, body, user) {
 export async function panel2(ctx, method, path, body, user) {
   if (path === '/v2' && method === 'GET') return ok(await state(ctx));
   if (method !== 'POST') return fail('Не найдено', 404);
+  if (path === '/v2/draft' && body.names !== undefined) return draftNames(ctx, body.names);
   if (path === '/v2/draft') return body.key !== undefined ? draftMsg(ctx, body, user) : draftPost(ctx, body, user);
   if (path === '/v2/discard') {
     const d = await loadDraft(ctx.db);
