@@ -36,8 +36,12 @@ dialog::backdrop{background:rgba(44,13,2,.4)}
 .dh{position:sticky;top:0;background:var(--bg);display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
 .db{padding:14px}.text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
 
-.thumb{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin-top:8px;background:rgba(44,13,2,.07)}
-.thumb:not([src]){height:80px}.strip{display:flex;gap:8px;overflow-x:auto;margin-bottom:10px}.big{display:block;flex:none;width:120px;height:120px;object-fit:cover;border-radius:12px;background:rgba(44,13,2,.07)}.big:not([src]){display:none}
+.thumbs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-width:480px;margin-top:8px}
+.tile{display:block!important;position:relative;aspect-ratio:4/5;border-radius:10px;overflow:hidden;background:rgba(44,13,2,.07)}
+.thumb{display:block;width:100%;height:100%;object-fit:contain}.thumb:not([src]){visibility:hidden}
+.thumbs.one{grid-template-columns:minmax(0,220px)}
+.more{display:block!important;position:absolute;right:4px;bottom:4px;border-radius:99px;padding:1px 8px;font-size:12px;background:var(--ink);color:var(--bg)}
+.strip{display:flex;gap:8px;overflow-x:auto;margin-bottom:10px}.big{display:block;flex:none;width:120px;height:120px;object-fit:contain;border-radius:12px;background:rgba(44,13,2,.07)}.big:not([src]){display:none}
 .state{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}.state .tag{padding:6px 12px}
 main{padding-bottom:120px}
 .bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
@@ -126,11 +130,17 @@ function outgoing(p){
     return link(b.go, `«${b.t}» → #${b.go} ${t ? title(t) : ''}${bad ? ' · '+bad.toUpperCase() : ''}`);
   }).join('');
 }
+// до трёх картинок целиком, без обрезки; остальные — числом на последней
+function tiles(f){
+  if (!f.length) return '';
+  const rest = f.length - 3;
+  return `<span class="thumbs${f.length === 1 ? ' one' : ''}">${f.slice(0, 3).map((id, i) => `<span class="tile"><img class="thumb" data-fid="${esc(id)}" alt="">${i === 2 && rest > 0 ? `<span class="more">+${rest}</span>` : ''}</span>`).join('')}</span>`;
+}
 function card(p, time){
   const inc = incoming(p.id), flagged = D.todo.some(t => t[0] === 'now' && t[4].includes(p.id));
   return `<div class="row"><div class="time">${esc(time)}</div><div>
   <button class="card" data-post="${p.id}"><b>${esc(title(p))}</b><span class="sub">#${p.id}${media(p) ? ' · '+media(p) : ''}</span>
-  ${p.photos.length ? `<img class="thumb" data-fid="${esc(p.photos[0])}" alt="">` : ''}<span class="tags"><span class="tag ${p.track}">${TR[p.track]}</span>${ST[p.status] ? `<span class="tag off">${ST[p.status]}</span>` : ''}${D.draft.posts[p.id] ? '<span class="tag all">есть правка</span>' : ''}${flagged ? '<span class="tag bad">проверить</span>' : ''}</span></button>
+  ${tiles(p.photos)}<span class="tags"><span class="tag ${p.track}">${TR[p.track]}</span>${ST[p.status] ? `<span class="tag off">${ST[p.status]}</span>` : ''}${D.draft.posts[p.id] ? '<span class="tag all">есть правка</span>' : ''}${flagged ? '<span class="tag bad">проверить</span>' : ''}</span></button>
   ${p.b.length || inc.length ? `<div class="links">${outgoing(p)}${inc.map(i => i.id ? link(i.id, '← '+i.text) : `<span class="lk">← ${esc(i.text)}</span>`).join('')}</div>` : ''}</div></div>`;
 }
 
