@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/gen-panel.mjs && node scripts/build.mjs",
-    "test": "node scripts/gen-panel.mjs && node --no-warnings test/run.js && node --no-warnings test/video.mjs && node --no-warnings test/pay.mjs && node --no-warnings test/risks.mjs",
+    "test": "node scripts/gen-panel.mjs && node --no-warnings test/run.js && node --no-warnings test/video.mjs && node --no-warnings test/pay.mjs && node --no-warnings test/risks.mjs && node --no-warnings test/replace.mjs",
     "test:panel": "node scripts/gen-panel.mjs && node --no-warnings test/panel-ui.mjs",
     "test:video": "node --no-warnings test/video.mjs && node --no-warnings test/pay.mjs"
   },
