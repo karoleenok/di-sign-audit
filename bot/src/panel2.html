@@ -46,7 +46,10 @@ dialog::backdrop{background:rgba(44,13,2,.4)}
 main{padding-bottom:120px}
 .bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
 .btn{border:0;border-radius:14px;background:var(--ink);color:var(--bg);min-height:48px;padding:10px 20px;font-weight:600}
-.df{position:sticky;bottom:0;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px}.df .btn{flex:1}
+.ownh{margin-bottom:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.ownh>div{min-width:0;overflow-wrap:anywhere}.ownh b,.ownh span{display:block}.ownh .chip{flex:none;min-height:44px}
+.tpl{border:1px dashed var(--line);border-radius:14px;padding:12px;margin-top:10px}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.df{position:sticky;bottom:0;gap:8px;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px}.df .btn{flex:1 1 auto;padding-left:8px;padding-right:8px}
 textarea,select,dialog input{display:block;width:100%;max-width:none;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px;margin-top:4px;color:var(--ink);font:inherit;font-size:16px}
 textarea{resize:vertical;min-height:160px}select{min-height:44px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two>[hidden]{display:none}
@@ -290,15 +293,31 @@ function btCheck(){
   }
   return '';
 }
+// наш пост, который уходит вместо шаблона: так, как его увидит человек
+function ownPost(p){
+  return (D.draft.posts[p.id] ? '<p class="warn">У поста есть неопубликованная правка. Здесь то, что уходит сейчас.</p>' : '')
+    + (p.fork ? '<p class="warn">Это развилка по веткам: у каждой ветки свой текст.</p>' : '')
+    + (p.photos.length ? `<div class="strip">${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}</div>` : '')
+    + `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div>`
+    + (p.media.some(t => t !== 'photo') ? `<div class="sub">${media(p)}</div>` : '')
+    + (p.b.length ? `<h2>Кнопки поста</h2><div class="links">${outgoing(p)}</div>` : '');
+}
 function openStep(key){
   const m = D.entry[key]; if (!m) return;
   const s = D.steps.find(x => x.key === key), p = m.post && P.get(m.post), instead = p && p.status !== 'archived';
-  const md = D.draft.msgs[key] ?? m.md;
+  const md = D.draft.msgs[key] ?? m.md, tpl = area(md, m.lock);
+  const top = !instead ? tpl : `<div class="ownh"><div><b>${esc(title(p))}</b><span class="sub">Уходит наш пост #${p.id}</span></div>
+    <button type="button" class="chip" data-tpl aria-expanded="false" aria-controls="tpl">Шаблон${D.draft.msgs[key] !== undefined ? ' · правка' : ''}</button></div>
+    <div id="tpl" class="tpl" hidden><b>Шаблон бота</b><div class="sub">Сейчас не уходит. Вернётся, если пост убрать в архив.</div>${tpl}</div>${ownPost(p)}`;
   sheet((key === 'hello' ? 'Приветствие после /start' : (s && s.name) || m.title) + (s && s.off ? ' · выключен' : ''),
-    (instead ? `<p class="warn">Сейчас вместо этого сообщения уходит пост. Чтобы изменить то, что видит человек, откройте пост.</p><div class="links">${link(p.id, '#' + p.id + ' ' + title(p) + ' ›')}</div><h2>Стандартный текст (сейчас не уходит)</h2>` : '') + area(md, m.lock)
-    + '<h2>Свои кнопки под сообщением</h2><div class="sub">Стандартные кнопки шага остаются, эти встают под ними.</div><div id="btns"></div>',
-    `<button class="btn" data-save-msg="${esc(key)}">В черновик</button>`);
+    top + '<h2>Свои кнопки под сообщением</h2><div class="sub">Стандартные кнопки шага остаются, эти встают под ними.</div><div id="btns"></div>',
+    (instead ? `<button class="btn" data-post="${p.id}">Изменить пост</button>` : '') + `<button class="btn${instead ? ' ghost' : ''}" data-save-msg="${esc(key)}">В черновик</button>`);
   btStart(D.draft.links[key] ?? m.links); BT.self = 0; btDraw();
+}
+function showTpl(b){
+  const box = dlg.querySelector('#tpl'), open = box.hidden;
+  box.hidden = !open; b.setAttribute('aria-expanded', String(open));
+  if (open) { b.dataset.label = b.textContent; b.textContent = 'Скрыть шаблон'; } else b.textContent = b.dataset.label;
 }
 function open(id){
   const p = P.get(id); if (!p) return;
@@ -385,7 +404,11 @@ document.addEventListener('click', e => {
   else if (b.dataset.close !== undefined) close();
   else if (b.dataset.review !== undefined) review();
   else if (['save', 'saveMsg', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
-  else if (b.dataset.post) open(+b.dataset.post);
+  else if (b.dataset.tpl !== undefined) showTpl(b);
+  else if (b.dataset.post) {
+    if (dlg.open && DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Открыть без сохранения'; }
+    else open(+b.dataset.post);
+  }
   else if (b.dataset.step) openStep(b.dataset.step);
   else if (b.dataset.tab) { V.tab = b.dataset.tab; render(); scrollTo(0,0); }
   else if (b.dataset.br) { V.br = b.dataset.br; render(); }
