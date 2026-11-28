@@ -315,6 +315,8 @@ setInterval(async () => {
 // раньше один ученик с паузами «печатает…» задерживал всех остальных
 const lanes = new Map();
 function dispatch(u) {
+  // виджет ждёт ответ 15 секунд: не ставим его в очередь за паузами «печатает…»
+  if (u.widget_query) { handleUpdate(ctxFor(), u).catch((e) => console.error(e)); return; }
   const who = (u.message && u.message.from) || (u.callback_query && u.callback_query.from) || (u.my_chat_member && u.my_chat_member.from);
   const key = who ? who.id : 'x';
   const prev = lanes.get(key) || Promise.resolve();
@@ -328,7 +330,7 @@ if (polling) {
     for (;;) {
       try {
         const ctx = ctxFor();
-        const ups = await ctx.tg.call('getUpdates', { offset, timeout: Number(env.POLL_TIMEOUT) || 4, allowed_updates: ['message', 'callback_query', 'my_chat_member'] });
+        const ups = await ctx.tg.call('getUpdates', { offset, timeout: Number(env.POLL_TIMEOUT) || 4, allowed_updates: ['message', 'callback_query', 'my_chat_member', 'widget_query'] });
         for (const u of ups) {
           offset = u.update_id + 1;
           dispatch(u);

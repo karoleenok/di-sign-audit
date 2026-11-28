@@ -1,4 +1,5 @@
 // Общее ядро бота. Не знает, где запущено: Cloudflare или обычный сервер.
+import { sendTestWidgets, onWidgetQuery } from './widgets.js';
 import { migrate } from './schema.js';
 import { makeTg } from './tg.js';
 import { nowSec } from './time.js';
@@ -36,6 +37,7 @@ export async function handleUpdate(ctx, upd) {
     if (st === 'kicked') await ctx.db.run(`UPDATE users SET status = 'blocked' WHERE tg_id = ?`, [upd.my_chat_member.from.id]);
     return;
   }
+  if (upd.widget_query) return onWidgetQuery(ctx, upd.widget_query);
   if (upd.callback_query) {
     const cq = upd.callback_query;
     const d = cq.data || '';
@@ -59,6 +61,7 @@ export async function handleUpdate(ctx, upd) {
     }
     if (c.cmd === 'start') return onStart(ctx, msg, c.arg);
     if (c.cmd === 'pay' || c.cmd === 'oplata') return sendOffer(ctx, msg.from.id);
+    if (admin && c.cmd === 'wtest') return sendTestWidgets(ctx, msg.from.id, c.arg);
     if (admin) { const rp = await payAdminCommand(ctx, msg, c.cmd, c.arg); if (rp !== null) return rp; }
     if (admin) { const r = await onAdminCommand(ctx, msg, c.cmd, c.arg); if (r !== null) return r; }
     return onUserCommand(ctx, msg, c.cmd);
@@ -174,7 +177,7 @@ export async function setup(ctx, { webhookUrl, polling }) {
   } else {
     await ctx.tg.call('setWebhook', {
       url: webhookUrl, secret_token: ctx.env.WEBHOOK_SECRET || undefined,
-      allowed_updates: ['message', 'callback_query', 'my_chat_member'], drop_pending_updates: false,
+      allowed_updates: ['message', 'callback_query', 'my_chat_member', 'widget_query'], drop_pending_updates: false,
     });
     out.push('Вебхук установлен: ' + webhookUrl);
   }
