@@ -44,6 +44,8 @@ async function buildRows(ctx, input, old, selfId) {
       const was = known.get(kindOf(b));
       if (was) { out.push({ ...was, text }); continue; }
       const keys = Object.keys(b).filter((k) => k !== 'text');
+      // пост ещё не написан: черновик под него создаст makeStubs, когда всё остальное проверено
+      if (keys.length === 1 && b.go === 'new') { out.push({ text, go: 'new' }); continue; }
       if (keys.length !== 1 || !NEW_KINDS.includes(keys[0])) return { error: `Выберите, что делает кнопка «${text}»` };
       const r = await cleanButtons(ctx, [[{ ...b, text }]], selfId);
       if (r.error) return { error: r.error };
@@ -52,6 +54,17 @@ async function buildRows(ctx, input, old, selfId) {
     if (out.length) rows.push(out);
   }
   return { rows };
+}
+// пустой черновик под каждую кнопку «напишу потом»; людям он не уходит, пока его не включат
+async function makeStubs(ctx, rows, user) {
+  const created = [];
+  for (const row of rows) for (const b of row) {
+    if (b.go !== 'new') continue;
+    await ctx.db.run(`INSERT INTO posts (title, kind, status, text, entities, media, created_by, created_at) VALUES (?, 'node', 'draft', '', '[]', '[]', ?, ?)`, [b.text, user.id, ctx.now]);
+    b.go = (await ctx.db.first(`SELECT MAX(id) AS id FROM posts`)).id;
+    created.push({ id: b.go, text: b.text });
+  }
+  return created;
 }
 const DOC_NAMES = { policy: 'политика', consent: 'согласие', offer: 'оферта' };
 function describe(rows) {
@@ -111,7 +124,7 @@ async function state(ctx) {
     changes, canRevert: !!(await ctx.db.first(`SELECT 1 AS x FROM settings WHERE key = 'v2:last'`)), held: await isHeld(ctx.db), payPaused: await isPayPaused(ctx.db) };
 }
 
-async function draftPost(ctx, body) {
+async function draftPost(ctx, body, user) {
   const id = Number(body.id);
   const p = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [id]);
   if (!p) return fail('Пост не найден', 404);
@@ -156,12 +169,14 @@ async function draftPost(ctx, body) {
     if (p.kind === 'date' && !p.run_at) return fail('Сначала задайте дату в старой панели');
     if (!p.fork && !(next.text || '').trim() && !J(p.media, []).length) return fail('Пустой пост включить нельзя');
   }
+  let created = [];
   if (body.rows !== undefined) {
     const old = J(base.buttons, []);
     if (p.fork) { if (stable(body.rows) !== stable(old)) return fail('Это развилка по веткам: кнопки меняются в старой панели'); }
     else {
       const r = await buildRows(ctx, body.rows, [...old, ...J(next.buttons, [])], id);
       if (r.error) return fail(r.error);
+      created = await makeStubs(ctx, r.rows, user);
       next.buttons = stable(r.rows) === stable(old) ? base.buttons : r.rows.length ? JSON.stringify(r.rows) : null;
     }
   }
@@ -170,10 +185,10 @@ async function draftPost(ctx, body) {
   if (Object.keys(set).length) draft.posts[id] = { set, base };
   else delete draft.posts[id];
   await saveDraft(ctx.db, draft);
-  return ok();
+  return ok({ ok: true, created });
 }
 
-async function draftMsg(ctx, body) {
+async function draftMsg(ctx, body, user) {
   const key = String(body.key || '');
   if (!ENTRY.includes(key)) return fail('Этот текст здесь не меняется');
   const m = await msgNow(ctx, key);
@@ -189,17 +204,19 @@ async function draftMsg(ctx, body) {
     if (md === before) delete draft.msgs[key];
     else draft.msgs[key] = { md, before, base: prev ? prev.base : m.raw };
   }
+  let created = [];
   if (body.rows !== undefined) {
     const prev = draft.links[key];
     const base = prev ? prev.base : await rawSetting(ctx.db, 'msgx:' + key);
     const old = J(base, {}).links || [];
     const r = await buildRows(ctx, body.rows, [...old, ...(prev ? prev.rows : [])], 0);
     if (r.error) return fail(r.error);
+    created = await makeStubs(ctx, r.rows, user);
     if (stable(r.rows) === stable(old)) delete draft.links[key];
     else draft.links[key] = { rows: r.rows, base };
   }
   await saveDraft(ctx.db, draft);
-  return ok();
+  return ok({ ok: true, created });
 }
 
 // всё применяется одним разом: либо все правки, либо ни одной
@@ -294,7 +311,7 @@ async function rewrite(ctx, body, user) {
 export async function panel2(ctx, method, path, body, user) {
   if (path === '/v2' && method === 'GET') return ok(await state(ctx));
   if (method !== 'POST') return fail('Не найдено', 404);
-  if (path === '/v2/draft') return body.key !== undefined ? draftMsg(ctx, body) : draftPost(ctx, body);
+  if (path === '/v2/draft') return body.key !== undefined ? draftMsg(ctx, body, user) : draftPost(ctx, body, user);
   if (path === '/v2/discard') {
     const d = await loadDraft(ctx.db);
     if (body.all) { d.posts = {}; d.msgs = {}; d.links = {}; } else if (body.key !== undefined) { delete d.msgs[body.key]; delete d.links[body.key]; } else delete d.posts[body.id];
