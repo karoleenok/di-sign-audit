@@ -59,6 +59,7 @@ textarea{resize:vertical;min-height:160px}select{min-height:44px}
 .bta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}.bta .chip{min-height:40px;min-width:44px}.bta .chip:disabled{opacity:.35;cursor:default}.bta .chip:last-child{margin-left:auto}
 dialog label.ck{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:14px}dialog label.ck input{display:inline-block;width:20px;height:20px;min-height:0;flex:none;margin:0;padding:0}
 .kb{display:grid;gap:4px;margin-top:8px}.kr{display:flex;gap:4px}.kr span{flex:1;min-width:0;background:var(--lilac);border-radius:10px;padding:9px 6px;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kr.bot span{background:none;border:1px dashed var(--soft);color:var(--soft)}
 .addbtn{margin-top:8px;min-height:44px;width:100%;border-style:dashed}
 .was,.will{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;margin:4px 0}.was{background:rgba(44,13,2,.05);color:var(--soft);text-decoration:line-through}.will{background:var(--moss-bg)}
 </style></head><body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog>
@@ -226,16 +227,21 @@ const PAYN = {all:'выбор тарифа', prof:'с профессором', r
 const typeOf = o => o.branch ? 'branch' : o.file ? 'file' : o.video ? 'video' : o.app ? 'app' : o.fb ? 'fb' : o.go ? 'go' : o.pay ? 'pay' : o.doc ? 'doc' : o.lead ? 'lead' : 'url';
 const SPECIAL = {branch:'Развилка по веткам', file:'Присылает файл', video:'Открывает видеоурок', app:'Открывает мини-приложение', fb:'Просит отзыв'};
 const btVal = (o, type) => type === 'go' ? o.go : type === 'url' ? o.url : type === 'doc' ? o.doc : type === 'pay' ? ({curator:'prof', mentor:'rector'}[o.pay] || o.pay) : '';
-function btStart(rows){
-  BT = rows.flatMap(r => r.map((o, i) => { const type = typeOf(o); return {text:o.text || '', type, join:i > 0, orig:o, val:btVal(o, type)}; }));
+// один список на две группы: post — кнопки поста, under — под сообщением шага; между ними кнопки бота
+const btList = (rows, src) => rows.flatMap(r => r.map((o, i) => { const type = typeOf(o); return {text:o.text || '', type, join:i > 0, orig:o, val:btVal(o, type), src}; }));
+function btStart(rows, src = 'post', under = [], bot = []){
+  BT = [...btList(rows, src), ...btList(under, 'under')];
+  BT.main = src; BT.bot = bot;
 }
-function btRows(){
-  const rows = [];
+function btRows(src){
+  const rows = []; let last;
   for (const b of BT) {
+    if (src && b.src !== src) continue;
     if (!b.text.trim() && !b.val && !b.orig) continue;
     const keep = b.orig && typeOf(b.orig) === b.type && (SPECIAL[b.type] || b.type === 'lead' || String(b.val) === String(btVal(b.orig, b.type)));
     const o = keep ? {...b.orig, text:b.text} : {text:b.text, [b.type]:b.type === 'go' ? (+b.val || 'new') : b.type === 'lead' ? true : b.val};
-    if (b.join && rows.length) rows[rows.length-1].push(o); else rows.push([o]);
+    if (b.join && rows.length && last === b.src) rows[rows.length-1].push(o); else rows.push([o]);
+    last = b.src;
   }
   return rows;
 }
@@ -259,12 +265,20 @@ function btTarget(b, i){
   if (b.type === 'pay') return lab('Тариф') + `<select id="${id}" data-bf="val" data-i="${i}">${opts(Object.entries(PAYN), b.val)}</select>${D.payPaused ? '<div class="sub">Оплата на паузе: человек увидит сообщение о переносе старта.</div>' : ''}`;
   return '<div class="sub">Заявка придёт админам.</div>';
 }
-const preview = () => btRows().map(r => `<div class="kr">${r.map(b => `<span>${esc(b.text || '…')}</span>`).join('')}</div>`).join('');
+const plain = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const kr = (rows, cls) => rows.map(r => `<div class="kr${cls}">${r.map(b => `<span>${esc(b.text || '…')}</span>`).join('')}</div>`).join('');
+// порядок как в Telegram: кнопки поста, потом кнопки бота, потом добавленные под сообщение
+function preview(){
+  const bot = BT.bot || [], names = new Set(bot.flat().map(b => plain(b.text)).filter(Boolean));
+  const twin = BT.find(b => names.has(plain(b.text)));
+  return kr(btRows('post'), '') + kr(bot, ' bot') + kr(btRows('under'), '')
+    + (twin ? `<p class="warn">«${esc(twin.text)}» уже есть у бота: человек увидит две такие кнопки.</p>` : '');
+}
 function btHtml(){
-  const cards = BT.map((b, i) => `<div class="bt"><label for="bx${i}">Надпись на кнопке ${i+1}</label><input id="bx${i}" data-bf="text" data-i="${i}" maxlength="60" value="${esc(b.text)}">
+  const cards = BT.map((b, i) => `<div class="bt">${BT.main === 'post' && b.src === 'under' ? '<div class="sub">Старая кнопка шага: стоит ниже кнопок бота.</div>' : ''}<label for="bx${i}">Надпись на кнопке ${i+1}</label><input id="bx${i}" data-bf="text" data-i="${i}" maxlength="60" value="${esc(b.text)}">
     ${SPECIAL[b.type] ? '' : `<label for="by${i}">Что делает</label><select id="by${i}" data-bf="type" data-i="${i}">${opts(Object.entries(TYPES), b.type)}</select>`}${btTarget(b, i)}
-    ${i ? `<label class="ck"><input type="checkbox" data-bf="join" data-i="${i}"${b.join ? ' checked' : ''}>В одном ряду с кнопкой выше</label>` : ''}
-    <div class="bta"><button type="button" class="chip" data-bm="up" data-i="${i}" aria-label="Выше"${i ? '' : ' disabled'}>↑</button><button type="button" class="chip" data-bm="down" data-i="${i}" aria-label="Ниже"${i < BT.length-1 ? '' : ' disabled'}>↓</button><button type="button" class="chip" data-bm="del" data-i="${i}">Убрать кнопку</button></div></div>`).join('');
+    ${i && BT[i-1].src === b.src ? `<label class="ck"><input type="checkbox" data-bf="join" data-i="${i}"${b.join ? ' checked' : ''}>В одном ряду с кнопкой выше</label>` : ''}
+    <div class="bta"><button type="button" class="chip" data-bm="up" data-i="${i}" aria-label="Выше"${i && BT[i-1].src === b.src ? '' : ' disabled'}>↑</button><button type="button" class="chip" data-bm="down" data-i="${i}" aria-label="Ниже"${i < BT.length-1 && BT[i+1].src === b.src ? '' : ' disabled'}>↓</button><button type="button" class="chip" data-bm="del" data-i="${i}">Убрать кнопку</button></div></div>`).join('');
   return `<div class="kb" id="kbp" aria-label="Как увидит человек">${preview()}</div>${cards}<button type="button" class="chip addbtn" data-bm="add">+ Добавить кнопку</button>`;
 }
 function btDraw(){ dlg.querySelector('#btns').innerHTML = btHtml(); }
@@ -279,12 +293,13 @@ function btInput(e){
 }
 function btMove(b){
   const k = b.dataset.bm, i = +b.dataset.i;
-  if (k === 'add') BT.push({text:'', type:'go', val:'', join:false, orig:null});
+  let at = BT.findIndex(x => BT.main === 'post' && x.src === 'under'); if (at < 0) at = BT.length;
+  if (k === 'add') BT.splice(at, 0, {text:'', type:'go', val:'', join:false, orig:null, src:BT.main});
   else if (k === 'del') BT.splice(i, 1);
   else { const j = k === 'up' ? i-1 : i+1; [BT[i], BT[j]] = [BT[j], BT[i]]; }
   if (BT[0]) BT[0].join = false;
   DIRTY = true; btDraw();
-  if (k === 'add') dlg.querySelector('#bx' + (BT.length-1)).focus();
+  if (k === 'add') dlg.querySelector('#bx' + at).focus();
 }
 // что не заполнено: говорим сразу, с названием кнопки
 function btCheck(){
@@ -314,26 +329,32 @@ async function rewrite(b){
   setTimeout(tgClose, 900);
 }
 // наш пост, который уходит вместо шаблона: так, как его увидит человек
-function ownPost(p){
+function ownPost(p, noButtons){
   return (D.draft.posts[p.id] ? '<p class="warn">У поста есть неопубликованная правка. Здесь то, что уходит сейчас.</p>' : '')
     + (p.fork ? '<p class="warn">Это развилка по веткам: у каждой ветки свой текст.</p>' : '')
     + (p.photos.length ? `<div class="strip">${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}</div>` : '')
     + `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div>`
     + (p.media.some(t => t !== 'photo') ? `<div class="sub">${media(p)}</div>` : '')
     + rwBtn(p)
-    + (p.b.length ? `<h2>Кнопки поста</h2><div class="links">${outgoing(p)}</div>` : '');
+    + (p.b.length && !noButtons ? `<h2>Кнопки поста</h2><div class="links">${outgoing(p)}</div>` : '');
 }
 function openStep(key){
   const m = D.entry[key]; if (!m) return;
   const s = D.steps.find(x => x.key === key), p = m.post && P.get(m.post), instead = p && p.status !== 'archived';
   const md = D.draft.msgs[key] ?? m.md, tpl = area(md, m.lock);
+  // у нашего поста все кнопки правятся прямо здесь, одним списком
+  const merged = instead && !p.fork, set = merged ? D.draft.posts[p.id] || {} : {}, bot = m.builtin || [];
+  const shared = merged && (p.kind === 'drip' || incoming(p.id).length > 1);
   const top = !instead ? tpl : `<div class="ownh"><div><b>${esc(title(p))}</b><span class="sub">Уходит наш пост #${p.id}</span></div>
     <button type="button" class="chip" data-tpl aria-expanded="false" aria-controls="tpl">Шаблон${D.draft.msgs[key] !== undefined ? ' · правка' : ''}</button></div>
-    <div id="tpl" class="tpl" hidden><b>Шаблон бота</b><div class="sub">Сейчас не уходит. Вернётся, если пост убрать в архив.</div>${tpl}</div>${ownPost(p)}`;
+    <div id="tpl" class="tpl" hidden><b>Шаблон бота</b><div class="sub">Сейчас не уходит. Вернётся, если пост убрать в архив.</div>${tpl}</div>${ownPost(p, merged)}`;
   sheet((key === 'hello' ? 'Приветствие после /start' : (s && s.name) || m.title) + (s && s.off ? ' · выключен' : ''),
-    top + '<h2>Свои кнопки под сообщением</h2><div class="sub">Стандартные кнопки шага остаются, эти встают под ними.</div><div id="btns"></div>',
-    (instead ? `<button class="btn" data-post="${p.id}">Изменить пост</button>` : '') + `<button class="btn${instead ? ' ghost' : ''}" data-save-msg="${esc(key)}">В черновик</button>`);
-  btStart(D.draft.links[key] ?? m.links); BT.self = 0; btDraw();
+    top + '<h2>Кнопки под сообщением</h2><div class="sub">Так увидит человек.' + (bot.length ? ' Пунктиром — кнопки, которые бот ставит сам.' : '') + '</div>'
+    + (shared ? `<div class="sub">Кнопки поста поменяются везде, где стоит пост #${p.id}.</div>` : '') + '<div id="btns"></div>',
+    (instead ? `<button class="btn${merged ? ' ghost' : ''}" data-post="${p.id}">Изменить пост</button>` : '') + `<button class="btn${instead && !merged ? ' ghost' : ''}" data-save-msg="${esc(key)}"${merged ? ` data-pid="${p.id}"` : ''}>В черновик</button>`);
+  const under = D.draft.links[key] ?? m.links;
+  if (merged) btStart(set.buttons !== undefined ? J(set.buttons, []) : p.raw, 'post', under, bot); else btStart([], 'under', under, bot);
+  BT.self = merged ? p.id : 0; btDraw();
 }
 function showTpl(b){
   const box = dlg.querySelector('#tpl'), open = box.hidden;
@@ -414,8 +435,15 @@ async function act(b){
     if (o) { await after(); saved(o); }
   } else if (b.dataset.saveMsg) {
     const bad = btCheck(); if (bad) return fail(bad);
-    const o = await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows()});
-    if (o) { await after(); saved(o); }
+    const pid = +b.dataset.pid || 0, created = [];
+    if (pid) {
+      const first = await send('draft', {id:pid, rows:btRows('post')});
+      if (!first) return;
+      // пустые посты уже созданы: запоминаем их, чтобы повторное нажатие не наделало копий
+      for (const c of first.created || []) { const x = BT.find(y => y.src === 'post' && y.type === 'go' && !y.val && y.text.trim().slice(0, 60) === c.text); if (x) x.val = c.id; created.push(c); }
+    }
+    const o = await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows('under')});
+    if (o) { await after(); saved({created:[...created, ...(o.created || [])]}); }
   }
   else if (b.dataset.drop) { if (await send('discard', {id:+b.dataset.drop})) { await after(); review(); } }
   else if (b.dataset.dropKey) { if (await send('discard', {key:b.dataset.dropKey})) { await after(); review(); } }
