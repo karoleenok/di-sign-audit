@@ -60,7 +60,15 @@ const CONTENT_PROMPT =
   `Когда всё отправишь — нажми «Готово».`;
 const contentKb = kb([[{ text: 'Готово ➜', callback_data: 'w:done' }], [{ text: 'Отмена', callback_data: 'w:cancel' }]]);
 const confirmKb = kb([[{ text: '✅ Сохранить', callback_data: 'w:apply' }], [{ text: '✏️ Переделать', callback_data: 'w:redo' }, { text: 'Отмена', callback_data: 'w:cancel' }]]);
-const askConfirm = (ctx, id, warn) => say(ctx, id, (warn ? '⚠️ ' + warn + '\n\n' : '') + 'Выше предпросмотр. Пока не нажато «Сохранить», пост остаётся прежним.', { reply_markup: confirmKb });
+// черновик под кнопку можно сразу включить: он уходит только по нажатию, задним числом никому не придёт
+const confirmOnKb = kb([[{ text: '✅ Сохранить и включить', callback_data: 'w:apply:on' }], [{ text: '📝 Сохранить черновиком', callback_data: 'w:apply' }], [{ text: '✏️ Переделать', callback_data: 'w:redo' }, { text: 'Отмена', callback_data: 'w:cancel' }]]);
+const canEnable = (p) => !!p && p.kind === 'node' && p.status === 'draft';
+async function askConfirm(ctx, id, warn, pid) {
+  const p = pid ? await ctx.db.first(`SELECT kind, status FROM posts WHERE id = ?`, [pid]) : null;
+  return say(ctx, id, (warn ? '⚠️ ' + warn + '\n\n' : '') + 'Выше предпросмотр. Пока не нажато «Сохранить», пост остаётся прежним.', { reply_markup: canEnable(p) ? confirmOnKb : confirmKb });
+}
+// пустые черновики (в том числе заведённые панелью под кнопку «напишу потом»)
+const emptyDrafts = (ctx) => ctx.db.all(`SELECT id, title FROM posts WHERE status = 'draft' AND IFNULL(text, '') = '' AND IFNULL(media, '[]') IN ('', '[]') AND IFNULL(fork, '') = '' ORDER BY id DESC LIMIT 30`);
 
 // ---------- команды ----------
 export async function onAdminCommand(ctx, msg, cmd, arg) {
@@ -239,7 +247,9 @@ async function assemble(ctx, id) {
 }
 
 async function askKind(ctx, id) {
+  const empty = (await emptyDrafts(ctx)).length;
   return say(ctx, id, 'Это замена или новый пост? Для нового выбери, когда отправлять.', { reply_markup: kb([
+    ...(empty ? [[{ text: `📝 Это текст для пустого черновика · ${empty}`, callback_data: 'w:fill' }]] : []),
     [{ text: '🔁 Заменить пост, который уже стоит', callback_data: 'w:rep' }],
     [{ text: '📅 Через N дней после входа', callback_data: 'w:kind:drip' }],
     [{ text: '🕒 В конкретные дату и время', callback_data: 'w:kind:date' }],
@@ -283,23 +293,43 @@ export async function onAdminCallback(ctx, cq) {
     await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
     return say(ctx, id, 'Начинаем заново. ' + CONTENT_PROMPT);
   }
-  if (data === 'w:redo' || data === 'w:apply') {
+  if (data === 'w:fill' || data.startsWith('w:fill:')) {
+    if (!d.post) return say(ctx, id, 'Черновика уже нет. Начни заново: /new');
+    const list = await emptyDrafts(ctx);
+    if (data === 'w:fill') return say(ctx, id, 'В какой пустой пост это положить? Название — это надпись на кнопке.', { reply_markup: kb([
+      ...list.map((p) => [{ text: `#${p.id} ${p.title || 'без названия'}`.slice(0, 60), callback_data: 'w:fill:' + p.id }]),
+      [{ text: '← Назад', callback_data: 'w:fillback' }, { text: 'Отмена', callback_data: 'w:cancel' }],
+    ]) });
+    const pid = +data.split(':')[2];
+    if (!list.some((p) => p.id === pid)) return say(ctx, id, 'Этот пост уже не пустой. Открой его в /posts.');
+    const old = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [pid]);
+    const next = { text: d.post.text, entities: d.post.entities, media: d.post.media };
+    let warn;
+    try { warn = (await sendPost(ctx.tg, id, { ...old, ...next }, { uid: id, publicUrl: ctx.publicUrl, docs: await loadDocs(ctx) })).warn; }
+    catch (e) { return say(ctx, id, 'Telegram не принял такой вариант: ' + e.message + '\nПост не изменён. Начни заново: /new'); }
+    await setState(ctx, id, 'w:confirm', { target: 'edit:' + pid, keep: true, post: next });
+    return askConfirm(ctx, id, warn, pid);
+  }
+  if (data === 'w:fillback') return d.post ? askKind(ctx, id) : say(ctx, id, 'Черновика уже нет. Начни заново: /new');
+  if (data === 'w:redo' || data === 'w:apply' || data === 'w:apply:on') {
     if (s.state !== 'w:confirm') return say(ctx, id, 'Эта правка уже не ждёт сохранения.');
     const pid = +d.target.split(':')[1];
     if (data === 'w:redo') {
       await setState(ctx, id, 'w:content', { target: d.target, keep: true });
       return say(ctx, id, 'Пришли новую версию и нажми «Готово».', { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
     }
-    const live = await ctx.db.first(`SELECT status FROM posts WHERE id = ?`, [pid]);
+    const live = await ctx.db.first(`SELECT status, kind FROM posts WHERE id = ?`, [pid]);
     if (!live || live.status === 'archived') { await clearState(ctx, id); return say(ctx, id, 'Пост уже убран в архив или удалён. Ничего не поменяла.'); }
     const who = await ctx.db.first(`SELECT first_name FROM users WHERE tg_id = ?`, [id]);
     await snapPost(ctx, pid, id, who && who.first_name);
     await ctx.db.run(`UPDATE posts SET text = ?, entities = ?, media = ? WHERE id = ?`, [d.post.text, d.post.entities, d.post.media, pid]);
+    const on = data === 'w:apply:on' && canEnable(live) && !!(d.post.text || d.post.media !== '[]');
+    if (on) await ctx.db.run(`UPDATE posts SET status = 'active' WHERE id = ?`, [pid]);
     await clearState(ctx, id);
-    return showPost(ctx, id, pid, 'Сохранено ✓');
+    return showPost(ctx, id, pid, on ? 'Сохранено и включено ✅ Если кнопка на этот пост ещё в черновике панели, нажми там «Опубликовать».' : 'Сохранено ✓');
   }
   if (data === 'w:done') {
-    if (s.state === 'w:confirm') return askConfirm(ctx, id);
+    if (s.state === 'w:confirm') return askConfirm(ctx, id, null, +d.target.split(':')[1]);
     if (s.state !== 'w:content') return say(ctx, id, 'Сначала /new');
     const c = await assemble(ctx, id);
     if (!c.text && c.media === '[]') return say(ctx, id, 'Пока ничего не пришло. Пришли текст или картинку.');
@@ -322,7 +352,7 @@ export async function onAdminCallback(ctx, cq) {
         await ctx.db.run(`DELETE FROM draft_parts WHERE admin_id = ?`, [id]);
         await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
         await setState(ctx, id, 'w:confirm', { target: d.target, keep: true, post: next });
-        return askConfirm(ctx, id, warn);
+        return askConfirm(ctx, id, warn, pid);
       }
       const who = await ctx.db.first(`SELECT first_name FROM users WHERE tg_id = ?`, [id]);
       await snapPost(ctx, pid, id, who && who.first_name);
@@ -448,8 +478,9 @@ async function listPosts(ctx, id, archived) {
 export async function startContentEdit(ctx, id, pid, { keep } = {}) {
   await clearState(ctx, id);
   await setState(ctx, id, 'w:content', { target: 'edit:' + pid, ...(keep ? { keep: true } : {}) });
-  const p = await ctx.db.first(`SELECT title, text FROM posts WHERE id = ?`, [pid]);
+  const p = await ctx.db.first(`SELECT title, text, media FROM posts WHERE id = ?`, [pid]);
   const nm = p ? (p.title || (p.text || '').split('\n')[0] || '#' + pid).slice(0, 50) : '#' + pid;
+  if (keep && p && !(p.text || '').trim() && (p.media || '[]') === '[]') return say(ctx, id, `Пишем пост «${nm}» (#${pid}), он пока пустой.\n\n` + CONTENT_PROMPT + '\nСначала покажу предпросмотр.', { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
   if (keep) return say(ctx, id, `Выше пост «${nm}», как он уходит сейчас.\n\nСкопируй текст, поправь и пришли сюда: форматирование и премиум-эмодзи сохранятся. Потом нажми «Готово» под моим ответом.\n\nПришлёшь только текст — картинки останутся прежними. Только картинки — останется прежний текст.\nСначала покажу предпросмотр: пост поменяется только после «Сохранить».`, { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
   return say(ctx, id, `Меняем содержимое поста «${nm}». ` + CONTENT_PROMPT);
 }
