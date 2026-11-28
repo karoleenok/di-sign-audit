@@ -234,7 +234,7 @@ function btRows(){
   for (const b of BT) {
     if (!b.text.trim() && !b.val && !b.orig) continue;
     const keep = b.orig && typeOf(b.orig) === b.type && (SPECIAL[b.type] || b.type === 'lead' || String(b.val) === String(btVal(b.orig, b.type)));
-    const o = keep ? {...b.orig, text:b.text} : {text:b.text, [b.type]:b.type === 'go' ? +b.val : b.type === 'lead' ? true : b.val};
+    const o = keep ? {...b.orig, text:b.text} : {text:b.text, [b.type]:b.type === 'go' ? (+b.val || 'new') : b.type === 'lead' ? true : b.val};
     if (b.join && rows.length) rows[rows.length-1].push(o); else rows.push([o]);
   }
   return rows;
@@ -251,7 +251,8 @@ function btTarget(b, i){
   if (b.type === 'go') {
     const list = D.posts.filter(p => (p.status !== 'archived' || p.id === +b.val) && p.id !== BT.self).map(p => [p.id, `#${p.id} ${title(p).slice(0,45)}${ST[p.status] ? ' ('+ST[p.status]+')' : ''}`]);
     const note = targetNote(b.val);
-    return lab('Какой пост') + `<select id="${id}" data-bf="val" data-i="${i}">${opts([['', 'выберите пост'], ...list], b.val)}</select>${note ? `<p class="warn">${esc(note)}</p>` : ''}`;
+    return lab('Какой пост') + `<select id="${id}" data-bf="val" data-i="${i}">${opts([['', '＋ напишу пост потом'], ...list], b.val)}</select>`
+      + (b.val ? (note ? `<p class="warn">${esc(note)}</p>` : '') : '<div class="sub">При сохранении появится пустой черновик с названием кнопки.</div>');
   }
   if (b.type === 'url') return lab('Ссылка') + `<input id="${id}" data-bf="val" data-i="${i}" type="url" inputmode="url" placeholder="https://" value="${esc(b.val)}">`;
   if (b.type === 'doc') return lab('Какой документ') + `<select id="${id}" data-bf="val" data-i="${i}">${opts(Object.entries(DOCN).map(([v,l]) => [v, D.docs.includes(v) ? l : l + ' (ссылка не задана)']), b.val)}</select>`;
@@ -290,7 +291,7 @@ function btCheck(){
   for (const [i, b] of BT.entries()) {
     if (!b.text.trim() && !b.val && !b.orig) continue;
     if (!b.text.trim()) return `Напишите надпись на кнопке ${i+1}`;
-    if ((b.type === 'go' || b.type === 'url') && !b.val) return b.type === 'go' ? `Выберите пост для кнопки «${b.text}»` : `Вставьте ссылку для кнопки «${b.text}»`;
+    if (b.type === 'url' && !b.val) return `Вставьте ссылку для кнопки «${b.text}»`;
   }
   return '';
 }
@@ -384,7 +385,7 @@ async function send(path, body){
     const r = await fetch('/api/panel/v2/' + path, {method:'POST', headers:{'x-init-data':INIT, 'content-type':'application/json'}, body:JSON.stringify(body)});
     const o = await r.json();
     if (!r.ok) { fail(o.error || 'Не получилось'); return false; }
-    return true;
+    return o;
   } catch (e) { fail('Нет связи с сервером. Ничего не потеряно, попробуйте ещё раз.'); return false; }
   finally { BUSY = false; }
 }
@@ -394,6 +395,13 @@ function close(){
   if (DIRTY && b && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Закрыть без сохранения'; return; }
   DIRTY = false; dlg.close();
 }
+// после сохранения: если под кнопки появились пустые черновики, сразу даём их открыть
+function saved(o){
+  if (!o.created || !o.created.length) return dlg.close();
+  sheet('Сохранено в черновик', '<p>Под кнопки появились пустые посты. Откройте и напишите, когда будете готовы.</p><div class="chips">'
+    + o.created.map(c => `<button type="button" class="chip" data-post="${c.id}">#${c.id} «${esc(c.text)}» ›</button>`).join('')
+    + '</div><p class="sub">Кнопки заработают после «Опубликовать». Ответ придёт людям, когда пост написан и включён.</p>', '');
+}
 async function act(b){
   const v = id => { const e = dlg.querySelector('#' + id); return e ? e.value : undefined; };
   if (b.dataset.save) {
@@ -402,10 +410,12 @@ async function act(b){
     const once = dlg.querySelector('#fOnce');
     if (once) { const bad = btCheck(); if (bad) return fail(bad); body.rows = btRows(); body.once = once.checked; }
     if (day !== undefined) { body.day = day === '' ? -1 : +day; if (day === '0') body.delay = +v('fDelay'); else body.time = v('fTime'); }
-    if (await send('draft', body)) { await after(); dlg.close(); }
+    const o = await send('draft', body);
+    if (o) { await after(); saved(o); }
   } else if (b.dataset.saveMsg) {
     const bad = btCheck(); if (bad) return fail(bad);
-    if (await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows()})) { await after(); dlg.close(); }
+    const o = await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows()});
+    if (o) { await after(); saved(o); }
   }
   else if (b.dataset.drop) { if (await send('discard', {id:+b.dataset.drop})) { await after(); review(); } }
   else if (b.dataset.dropKey) { if (await send('discard', {key:b.dataset.dropKey})) { await after(); review(); } }
