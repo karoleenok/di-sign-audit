@@ -6,6 +6,7 @@ import { MSG, MSG_GROUPS, msgInfo, loadMsgs, saveMsg, resetMsg, setMsgMedia, can
 import { LEVELS } from './texts.js';
 import { sendContentCopy } from './content-copy.js';
 import { holdCommand } from './hold.js';
+import { onReplaceCallback } from './replace.js';
 
 const kb = (rows) => ({ inline_keyboard: rows });
 const say = (ctx, id, text, extra = {}) => ctx.tg.call('sendMessage', { chat_id: id, text, link_preview_options: { is_disabled: true }, ...extra });
@@ -36,7 +37,7 @@ async function clearState(ctx, id) {
 
 const HELP =
   `Команды админа:\n` +
-  `/new — новый пост (текст, картинки, альбом до 10, файлы, кнопки)\n` +
+  `/new — новый пост или замена того, что уже стоит (текст, картинки, альбом до 10, файлы)\n` +
   `/posts — все посты: показать, править, пауза, отправить сейчас\n` +
   `/stats — сколько людей, уровни, нажатия\n` +
   `/admins — админы; /addadmin 123 — добавить по id; /deladmin 123 — убрать\n` +
@@ -229,6 +230,17 @@ async function assemble(ctx, id) {
   return { text: src ? src.text : '', entities: src && src.entities ? src.entities : '[]', media: JSON.stringify(media.slice(0, 10)), extra: Math.max(0, media.length - 10) };
 }
 
+async function askKind(ctx, id) {
+  return say(ctx, id, 'Это замена или новый пост? Для нового выбери, когда отправлять.', { reply_markup: kb([
+    [{ text: '🔁 Заменить пост, который уже стоит', callback_data: 'w:rep' }],
+    [{ text: '📅 Через N дней после входа', callback_data: 'w:kind:drip' }],
+    [{ text: '🕒 В конкретные дату и время', callback_data: 'w:kind:date' }],
+    [{ text: '🎁 Подарок после теста', callback_data: 'w:kind:gift' }],
+    [{ text: '💬 Бонус за отзыв о кабинете', callback_data: 'w:kind:fb' }],
+    [{ text: '🔘 Ответ на кнопку (приходит по нажатию)', callback_data: 'w:kind:node' }],
+  ]) });
+}
+
 async function askAudience(ctx, id) {
   return say(ctx, id, 'Кому отправлять?', { reply_markup: kb([[{ text: 'Всем', callback_data: 'w:aud:all' }], [{ text: 'Мини-курс', callback_data: 'w:aud:course' }, { text: 'Материалы', callback_data: 'w:aud:mat' }]]) });
 }
@@ -280,13 +292,14 @@ export async function onAdminCallback(ctx, cq) {
     await setState(ctx, id, 'w:kind', d);
     await ctx.db.run(`DELETE FROM draft_parts WHERE admin_id = ?`, [id]);
     await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
-    return say(ctx, id, 'Когда отправлять?', { reply_markup: kb([
-      [{ text: '📅 Через N дней после входа', callback_data: 'w:kind:drip' }],
-      [{ text: '🕒 В конкретные дату и время', callback_data: 'w:kind:date' }],
-      [{ text: '🎁 Подарок после теста', callback_data: 'w:kind:gift' }],
-      [{ text: '💬 Бонус за отзыв о кабинете', callback_data: 'w:kind:fb' }],
-      [{ text: '🔘 Ответ на кнопку (приходит по нажатию)', callback_data: 'w:kind:node' }],
-    ]) });
+    return askKind(ctx, id);
+  }
+  if (data === 'w:rep' || data.startsWith('w:rep:')) {
+    if (!d.post) return say(ctx, id, 'Черновика уже нет. Начни заново: /new');
+    return onReplaceCallback(ctx, cq, d.post, {
+      back: () => askKind(ctx, id),
+      done: async (pid, note) => { await clearState(ctx, id); return showPost(ctx, id, pid, note); },
+    });
   }
   if (data.startsWith('w:kind:') && d.post) {
     d.post.kind = data.slice(7);
