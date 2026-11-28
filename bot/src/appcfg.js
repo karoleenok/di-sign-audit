@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { parseYouTubeId, parseChapters } from './video.js';
+import { btn } from './msgs.js';
 
 // Расписание открытия игр в мини-аппке. Лежит в таблице settings (ключ app_cfg), отдельная миграция не нужна.
 // Режимы игры: open — открыта, closed — закрыта, sched — открыть с даты (from) и закрыть к дате (until, можно не задавать).
@@ -187,13 +188,14 @@ export function viewFor(cfg, now, admin) {
 // ---------- кнопка «Игра» у человека рядом со строкой ввода ----------
 // Есть только у тех, кто уже выбрал «мини-курс» или «материалы», и только когда админ открыл аппку для всех.
 export const appTrack = (t) => (t === 'course' ? 'mini' : t === 'mat' ? 'mat' : null);
-export const MENU_TEXT = 'Бонусы'; // у тех, кто уже выбрал трек
-export const AUDIT_TEXT = 'Пройти аудит'; // у тех, кто ещё без трека: аппка покажет экран с аудитом
+// надпись: «Бонусы» тем, кто уже выбрал трек, «Пройти аудит» остальным (аппка покажет экран с аудитом). Обе правятся в панели
+export const MENU_TEXT = 'Бонусы'; // надпись по умолчанию
+export const appText = (ctx, track) => btn(ctx, appTrack(track) ? 'appBtnBonus' : 'appBtnAudit');
 // инлайн-кнопка под приветствием: открывает кабинет, пока аппка включена для всех
 export async function openKb(ctx, track) {
   if (!ctx.publicUrl) return {};
   const c = await loadCfg(ctx);
-  return c.public ? { reply_markup: { inline_keyboard: [[{ text: appTrack(track) ? MENU_TEXT : AUDIT_TEXT, web_app: { url: ctx.publicUrl + '/app' } }]] } } : {};
+  return c.public ? { reply_markup: { inline_keyboard: [[{ text: await appText(ctx, track), web_app: { url: ctx.publicUrl + '/app' } }]] } } : {};
 }
 export async function userMenu(ctx, id, cfg) {
   if (!ctx.publicUrl) return false;
@@ -201,7 +203,7 @@ export async function userMenu(ctx, id, cfg) {
     const c = cfg || (await loadCfg(ctx));
     const u = await ctx.db.first(`SELECT track FROM users WHERE tg_id = ?`, [id]);
     const on = !!c.public; // кнопка у всех: без выбранного трека аппка предложит пройти аудит
-    await ctx.tg.call('setChatMenuButton', { chat_id: id, menu_button: on ? { type: 'web_app', text: appTrack(u && u.track) ? MENU_TEXT : AUDIT_TEXT, web_app: { url: ctx.publicUrl + '/app' } } : { type: 'commands' } });
+    await ctx.tg.call('setChatMenuButton', { chat_id: id, menu_button: on ? { type: 'web_app', text: await appText(ctx, u && u.track), web_app: { url: ctx.publicUrl + '/app' } } : { type: 'commands' } });
     return true;
   } catch (e) { return String((e && (e.description || e.message)) || e).slice(0, 140); /* кнопка не критична: причину покажем в панели */ }
 }
