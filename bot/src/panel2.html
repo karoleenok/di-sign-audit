@@ -59,7 +59,9 @@ textarea{resize:vertical;min-height:160px}select{min-height:44px}
 .bta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}.bta .chip{min-height:40px;min-width:44px}.bta .chip:disabled{opacity:.35;cursor:default}.bta .chip:last-child{margin-left:auto}
 dialog label.ck{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:14px}dialog label.ck input{display:inline-block;width:20px;height:20px;min-height:0;flex:none;margin:0;padding:0}
 .kb{display:grid;gap:4px;margin-top:8px}.kr{display:flex;gap:4px}.kr span{flex:1;min-width:0;background:var(--lilac);border-radius:10px;padding:9px 6px;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.kr.bot span{background:none;border:1px dashed var(--soft);color:var(--soft)}
+.kr.bot span,.kr.bot button{background:none;border:1px dashed var(--soft);color:var(--soft)}
+.kr button{flex:1;min-width:0;min-height:36px;border:0;background:var(--lilac);color:inherit;font:inherit;border-radius:10px;padding:9px 6px;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.fill{margin-bottom:16px}.names label{margin-top:10px}.goto{margin-top:8px}.back{margin-bottom:8px}
 .addbtn{margin-top:8px;min-height:44px;width:100%;border-style:dashed}
 .was,.will{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;margin:4px 0}.was{background:rgba(44,13,2,.05);color:var(--soft);text-decoration:line-through}.will{background:var(--moss-bg)}
 </style></head><body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog>
@@ -91,7 +93,7 @@ function model(raw){
   const off = J(S['flow:off'], []);
   const repl = Object.entries(S).filter(([k, v]) => k.startsWith('msgx:') && J(v, {}).post).map(([k, v]) => { const key = k.slice(5); return {key, name:NAMES[key] || key, post:J(v, {}).post, off:key.startsWith('sched') && off.includes('sched')}; });
   const steps = J(S['flow:order'], []).map(k => ({key:k, name:STEP[k] || (k.startsWith('post:') ? 'Свой пост' : k), post:k.startsWith('post:') ? +k.slice(5) : null, off:off.includes(k)}));
-  return {at:raw.at, edit:raw.edit || {}, draft:raw.draft || {posts:{}, msgs:{}}, changes:raw.changes || [], canRevert:raw.canRevert, posts, repl, steps, entry:Object.fromEntries((raw.entry || []).map(x => [x.key, x])), docs:raw.docs || [], held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
+  return {at:raw.at, btn:Object.fromEntries((raw.buttons || []).map(x => [x.key, x])), edit:raw.edit || {}, draft:raw.draft || {posts:{}, msgs:{}}, changes:raw.changes || [], canRevert:raw.canRevert, posts, repl, steps, entry:Object.fromEntries((raw.entry || []).map(x => [x.key, x])), docs:raw.docs || [], held:raw.held, payPaused:raw.payPaused, cohort:Object.keys(S).some(k => k.startsWith('cohort:') && S[k])};
 }
 // проверки считаются по живым постам
 function checks(d){
@@ -173,7 +175,7 @@ function days(){
   const noon = Math.floor(D.at/DAY)*DAY + 12*3600 - MSK, items = schedule(noon, V.br);
   const hello = D.repl.find(r => r.key === 'hello');
   const row = (key, name, off, post) => { const shown = post || (D.entry[key] || {}).post; return `<button class="step${off ? ' isoff' : ''}" ${key.startsWith('post:') ? `data-post="${post}"` : `data-step="${esc(key)}"`}><span>${esc(name)}${off ? ' · выключен' : ''}${shown ? `<small>пост #${shown}</small>` : ''}</span><i aria-hidden="true">›</i></button>`; };
-  let h = '<h2>Вход</h2><div class="sub">Нажмите на строку, чтобы прочитать сообщение.</div><div class="box">' + row('hello', 'Приветствие после /start', false, hello && hello.post) + D.steps.map(s => row(s.key, s.name, s.off, s.post)).join('') + '</div>';
+  let h = '<h2>Вход</h2><div class="sub">Нажмите на строку, чтобы прочитать сообщение.</div><div class="box">' + row('hello', 'Приветствие после /start', false, hello && hello.post) + D.steps.map(s => row(s.key, s.name, s.off, s.post)).join('') + '<button class="step" data-names><span>Названия всех кнопок бота</span><i aria-hidden="true">›</i></button></div>';
   h += '<h2>Что в какой день</h2><div class="sub">День 0 — день входа. Время московское.</div>' + branchSeg();
   let last = null;
   for (const {p,t,day} of items) {
@@ -211,11 +213,12 @@ function render(){
 }
 const dlg = document.getElementById('dlg');
 let DIRTY = false;
+let HERE = null, BACK = null; // где мы сейчас и куда вернуться из открытого по кнопке поста
 const field = (label, id, html) => `<label for="${id}">${label}</label>${html}`;
 const area = (md, lock) => lock ? `<div class="text">${esc(md) || '<span class="sub">без текста</span>'}</div><p class="warn">${esc(lock)}</p>`
   : field('Текст', 'fText', `<textarea id="fText" rows="10">\n${esc(md)}</textarea>`) + '<div class="sub">**жирный** · __курсив__ · ~~зачёркнутый~~ · ||спойлер|| · &lt;цитата&gt;…&lt;/цитата&gt; · [слово](https://ссылка)</div>' + (/\{[^{}\n]{1,16} \d+\}/.test(md) ? '<div class="sub">{😀 1} — премиум-эмодзи. Можно переставить или удалить целиком; скобки и номер не меняйте.</div>' : '');
 function sheet(head, body, foot){
-  DIRTY = false;
+  DIRTY = false; BT = []; BT.bot = [];
   dlg.innerHTML = `<div class="dh"><h3 id="dt">${esc(head)}</h3><button class="chip" data-close>Закрыть</button></div><div class="db">${body}<p class="err" id="err" role="alert" hidden></p></div>${foot ? `<div class="df">${foot}</div>` : ''}`;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; thumbs(dlg);
 }
@@ -266,23 +269,59 @@ function btTarget(b, i){
   return '<div class="sub">Заявка придёт админам.</div>';
 }
 const plain = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+// надписи кнопок бота: то, что набрано сейчас, иначе черновик, иначе то, что видят люди
+let NM = {};
+const nmSaved = k => D.draft.msgs[k] ?? (D.btn[k] || {}).text ?? '';
+const nmNow = k => NM[k] ?? nmSaved(k);
+const botText = b => b.k ? nmNow(b.k) + (b.tail || '') : b.text;
+// пост под кнопкой ещё не готов: его нет, он пустой или в черновике
+const notReady = b => { if (b.type !== 'go') return false; const t = P.get(+b.val); return !b.val || !t || t.status === 'draft'; };
+const isEmpty = p => !!p && !p.fork && !p.text.trim() && !p.media.length;
 const kr = (rows, cls) => rows.map(r => `<div class="kr${cls}">${r.map(b => `<span>${esc(b.text || '…')}</span>`).join('')}</div>`).join('');
+const krBot = rows => rows.map(r => `<div class="kr bot">${r.map(b => b.k ? `<button type="button" data-nmf="${b.k}" aria-label="Переименовать «${esc(botText(b))}»">${esc(botText(b) || '…')}</button>` : `<span>${esc(b.text)}</span>`).join('')}</div>`).join('');
+// наши кнопки: по тем, что открывают пост, можно в этот пост провалиться
+function krOur(src){
+  const rows = [];
+  for (const [i, b] of BT.entries()) {
+    if (b.src !== src || (!b.text.trim() && !b.val && !b.orig)) continue;
+    const t = esc(b.text || '…') + (notReady(b) ? ' ✎' : '');
+    const cell = b.type === 'go' ? `<button type="button" data-go="${i}">${t}</button>` : `<span>${t}</span>`;
+    if (b.join && rows.length) rows[rows.length-1].push(cell); else rows.push([cell]);
+  }
+  return rows.map(r => `<div class="kr">${r.join('')}</div>`).join('');
+}
+// поля с названиями кнопок бота
+function nameFields(keys){
+  return keys.map(k => { const m = D.btn[k]; if (!m) return '';
+    return `<label for="nm-${k}">${esc(m.title)}</label><input id="nm-${k}" data-nm="${k}" maxlength="64" value="${esc(nmNow(k))}" placeholder="${esc(m.def)}">`
+      + (m.vars.length ? `<div class="sub">${m.vars.map(v => '{' + esc(v) + '}').join(' ')} подставится само.</div>` : '');
+  }).join('');
+}
+const nmChanged = () => Object.fromEntries(Object.entries(NM).filter(([k, v]) => v !== nmSaved(k)));
 // порядок как в Telegram: кнопки поста, потом кнопки бота, потом добавленные под сообщение
 function preview(){
-  const bot = BT.bot || [], names = new Set(bot.flat().map(b => plain(b.text)).filter(Boolean));
+  const bot = BT.bot || [], names = new Set(bot.flat().map(b => plain(botText(b))).filter(Boolean));
   const twin = BT.find(b => names.has(plain(b.text)));
-  return kr(btRows('post'), '') + kr(bot, ' bot') + kr(btRows('under'), '')
+  return krOur('post') + krBot(bot) + krOur('under')
+    + (BT.some(notReady) ? '<div class="sub">✎ — пост ещё не готов. Нажмите на кнопку, чтобы открыть и написать.</div>' : '')
     + (twin ? `<p class="warn">«${esc(twin.text)}» уже есть у бота: человек увидит две такие кнопки.</p>` : '');
 }
 function btHtml(){
   const cards = BT.map((b, i) => `<div class="bt">${BT.main === 'post' && b.src === 'under' ? '<div class="sub">Старая кнопка шага: стоит ниже кнопок бота.</div>' : ''}<label for="bx${i}">Надпись на кнопке ${i+1}</label><input id="bx${i}" data-bf="text" data-i="${i}" maxlength="60" value="${esc(b.text)}">
     ${SPECIAL[b.type] ? '' : `<label for="by${i}">Что делает</label><select id="by${i}" data-bf="type" data-i="${i}">${opts(Object.entries(TYPES), b.type)}</select>`}${btTarget(b, i)}
+    ${b.type === 'go' ? `<button type="button" class="chip goto" data-go="${i}">${!b.val ? 'Написать этот пост сейчас' : notReady(b) ? 'Открыть и написать пост #' + b.val : 'Открыть пост #' + b.val} ›</button>` : ''}
     ${i && BT[i-1].src === b.src ? `<label class="ck"><input type="checkbox" data-bf="join" data-i="${i}"${b.join ? ' checked' : ''}>В одном ряду с кнопкой выше</label>` : ''}
     <div class="bta"><button type="button" class="chip" data-bm="up" data-i="${i}" aria-label="Выше"${i && BT[i-1].src === b.src ? '' : ' disabled'}>↑</button><button type="button" class="chip" data-bm="down" data-i="${i}" aria-label="Ниже"${i < BT.length-1 && BT[i+1].src === b.src ? '' : ' disabled'}>↓</button><button type="button" class="chip" data-bm="del" data-i="${i}">Убрать кнопку</button></div></div>`).join('');
-  return `<div class="kb" id="kbp" aria-label="Как увидит человек">${preview()}</div>${cards}<button type="button" class="chip addbtn" data-bm="add">+ Добавить кнопку</button>`;
+  const keys = [...new Set((BT.bot || []).flat().map(b => b.k).filter(Boolean))];
+  // «Бонусы» видят те, у кого выбрана ветка, «Пройти аудит» остальные: даём обе надписи рядом
+  if (keys.includes('appBtnBonus') && !keys.includes('appBtnAudit')) keys.splice(keys.indexOf('appBtnBonus') + 1, 0, 'appBtnAudit');
+  return `<div class="kb" id="kbp" aria-label="Как увидит человек">${preview()}</div>${cards}<button type="button" class="chip addbtn" data-bm="add">+ Добавить кнопку</button>`
+    + (keys.length ? `<div class="names"><h2>Названия кнопок бота</h2><div class="sub">Меняется только надпись, действие остаётся. Надпись общая: поменяется везде, где стоит эта кнопка.</div>${nameFields(keys)}</div>` : '');
 }
 function btDraw(){ dlg.querySelector('#btns').innerHTML = btHtml(); }
 function btInput(e){
+  const k = e.target.dataset.nm;
+  if (k) { NM[k] = e.target.value; const box = dlg.querySelector('#kbp'); if (box) box.innerHTML = preview(); return; }
   const f = e.target.dataset.bf; if (!f) return;
   const b = BT[+e.target.dataset.i];
   if (f === 'join') b.join = e.target.checked;
@@ -311,7 +350,9 @@ function btCheck(){
   return '';
 }
 // правка в чате с ботом: только там можно набрать премиум-эмодзи
-const rwBtn = p => p.status === 'archived' || p.fork ? '' : `<button type="button" class="btn ghost wide" data-rw="${p.id}">Изменить в боте</button><div class="sub">Пост придёт в чат: там можно менять текст с премиум-эмодзи. Перед сохранением бот покажет предпросмотр.</div>`;
+const rwBtn = p => p.status === 'archived' || p.fork ? '' : isEmpty(p)
+  ? `<button type="button" class="btn wide" data-rw="${p.id}">Написать в боте</button><div class="sub">Пришлёте текст и картинки в чат, бот покажет предпросмотр и положит всё в пост #${p.id}. Кнопки, которые ведут сюда, останутся на месте.</div>`
+  : `<button type="button" class="btn ghost wide" data-rw="${p.id}">Изменить в боте</button><div class="sub">Пост придёт в чат: там можно менять текст с премиум-эмодзи. Перед сохранением бот покажет предпросмотр.</div>`;
 function tgClose(){
   const msg = {eventType:'web_app_close', eventData:''};
   try {
@@ -324,7 +365,8 @@ async function rewrite(b){
   if (DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Отправить без сохранения правок'; return; }
   const id = +b.dataset.rw;
   if (!await send('rewrite', {id})) return;
-  sheet('Пост уже в боте', '<p>Откройте чат с ботом, пришлите новую версию и нажмите «Готово». Бот покажет предпросмотр, после него нажмите «Сохранить».</p>'
+  const p = P.get(id);
+  sheet(isEmpty(p) ? 'Бот ждёт пост' : 'Пост уже в боте', (isEmpty(p) ? '<p>Откройте чат с ботом, пришлите пост и нажмите «Готово». После предпросмотра выберите «Сохранить и включить» или черновиком.</p>' : '<p>Откройте чат с ботом, пришлите новую версию и нажмите «Готово». Бот покажет предпросмотр, после него нажмите «Сохранить».</p>')
     + (D.draft.posts[id] ? '<p class="warn">У этого поста есть правка в черновике панели. После изменения в боте уберите её и сделайте заново.</p>' : ''), '');
   setTimeout(tgClose, 900);
 }
@@ -353,6 +395,7 @@ function openStep(key){
     + (shared ? `<div class="sub">Кнопки поста поменяются везде, где стоит пост #${p.id}.</div>` : '') + '<div id="btns"></div>',
     (instead ? `<button class="btn${merged ? ' ghost' : ''}" data-post="${p.id}">Изменить пост</button>` : '') + `<button class="btn${instead && !merged ? ' ghost' : ''}" data-save-msg="${esc(key)}"${merged ? ` data-pid="${p.id}"` : ''}>В черновик</button>`);
   const under = D.draft.links[key] ?? m.links;
+  NM = {}; HERE = {step:key};
   if (merged) btStart(set.buttons !== undefined ? J(set.buttons, []) : p.raw, 'post', under, bot); else btStart([], 'under', under, bot);
   BT.self = merged ? p.id : 0; btDraw();
 }
@@ -380,11 +423,14 @@ function open(id){
     h += field('Состояние', 'fStatus', `<select id="fStatus">${p.status === 'draft' ? `<option value="draft">черновик</option>` : ''}<option value="active">включён</option><option value="paused">на паузе</option></select>`);
   }
   const editBtns = !arch && !p.fork;
+  // пустой черновик: первым делом предлагаем написать его в боте
+  if (!arch && isEmpty(p)) h = '<div class="fill"><p class="warn">Пост пока пустой: люди увидят «ответ ещё готовится».</p>' + rwBtn(p) + '</div>' + h.replace(rwBtn(p), '');
   if (editBtns) h += `<h2>Кнопки</h2>${p.media.length > 1 ? '<div class="sub">У альбома Telegram присылает кнопки отдельным сообщением следом.</div>' : ''}<div id="btns"></div><label class="ck"><input type="checkbox" id="fOnce"${(set.once ?? p.once) ? ' checked' : ''}>После нажатия оставить только выбранную кнопку</label>`;
   if (p.b.length) h += `<h2>${editBtns ? 'Куда ведут сейчас' : 'Кнопки'}</h2><div class="links">${outgoing(p)}</div>`;
   if (inc.length) h += `<h2>Сюда ведут</h2><div class="links">${inc.map(i => i.id ? link(i.id, i.text) : `<span class="lk">${esc(i.text)}</span>`).join('')}</div>`;
   sheet(`#${p.id} · ${KIND[p.kind]}${ST[p.status] ? ' · ' + ST[p.status] : ''}`, h, arch ? '' : `<button class="btn" data-save="${id}">В черновик</button>`);
   const st = dlg.querySelector('#fStatus'); if (st) st.value = now.status;
+  NM = {}; HERE = {post:id};
   if (editBtns) { btStart(set.buttons !== undefined ? J(set.buttons, []) : p.raw); BT.self = id; btDraw(); }
   dayMode();
 }
@@ -416,6 +462,69 @@ function close(){
   if (DIRTY && b && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Закрыть без сохранения'; return; }
   DIRTY = false; dlg.close();
 }
+// провалиться в пост под кнопкой: сначала сохраняем то, что набрано, чтобы ничего не потерять
+async function goPost(i){
+  const b = BT[i]; if (!b) return;
+  const from = HERE;
+  let target = +b.val || 0;
+  if (DIRTY || !target) {
+    // какой по счёту новый пустой пост будет у этой кнопки
+    const fresh = BT.filter(x => x.type === 'go' && !x.val && x.text.trim()), nth = fresh.indexOf(b);
+    if (!target && nth < 0) return fail('Сначала напишите надпись на кнопке');
+    const created = await save(dlg.querySelector('.df [data-save], .df [data-save-msg]'));
+    if (!created) return;
+    await after();
+    if (!target) target = (created[nth] || {}).id;
+  }
+  if (!target || !P.has(target)) return dlg.close();
+  open(target); showBack(from);
+}
+function showBack(from){
+  BACK = from; if (!from) return;
+  dlg.querySelector('.db').insertAdjacentHTML('afterbegin', '<button type="button" class="chip back" data-back>‹ Назад к кнопкам</button>');
+}
+function goBack(b){
+  if (DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Назад без сохранения'; return; }
+  const x = BACK; BACK = null;
+  if (x.step) openStep(x.step); else open(x.post);
+}
+function openNames(){
+  NM = {}; HERE = null;
+  const groups = {};
+  for (const m of Object.values(D.btn)) (groups[m.group] = groups[m.group] || []).push(m.key);
+  sheet('Названия всех кнопок бота', '<div class="sub">Меняется только надпись, действие остаётся. Названия кнопок под постами правятся в самих постах.</div>'
+    + Object.entries(groups).map(([g, keys]) => `<div class="names"><h2>${esc(g)}</h2>${nameFields(keys)}</div>`).join(''),
+    '<button class="btn" data-save-names>В черновик</button>');
+}
+// сохранить открытое в черновик; возвращает список появившихся пустых постов или null, если не вышло
+async function save(b){
+  if (!b) return null;
+  const v = id => { const e = dlg.querySelector('#' + id); return e ? e.value : undefined; };
+  const names = nmChanged();
+  if (Object.values(names).some(x => !x.trim())) { fail('Напишите надпись на кнопке: пустой она быть не может'); return null; }
+  const sendNames = async () => !Object.keys(names).length || !!(await send('draft', {names}));
+  if (b.dataset.saveNames !== undefined) return await sendNames() ? [] : null;
+  if (b.dataset.save) {
+    const day = v('fDay');
+    const body = {id:+b.dataset.save, title:v('fTitle'), md:v('fText'), status:v('fStatus')};
+    const once = dlg.querySelector('#fOnce');
+    if (once) { const bad = btCheck(); if (bad) { fail(bad); return null; } body.rows = btRows(); body.once = once.checked; }
+    if (day !== undefined) { body.day = day === '' ? -1 : +day; if (day === '0') body.delay = +v('fDelay'); else body.time = v('fTime'); }
+    const o = await send('draft', body);
+    return o ? o.created || [] : null;
+  }
+  const bad = btCheck(); if (bad) { fail(bad); return null; }
+  const pid = +b.dataset.pid || 0, created = [];
+  if (pid) {
+    const first = await send('draft', {id:pid, rows:btRows('post')});
+    if (!first) return null;
+    // пустые посты уже созданы: запоминаем их, чтобы повторное нажатие не наделало копий
+    for (const c of first.created || []) { const x = BT.find(y => y.src === 'post' && y.type === 'go' && !y.val && y.text.trim().slice(0, 60) === c.text); if (x) x.val = c.id; created.push(c); }
+  }
+  if (!await sendNames()) return null;
+  const o = await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows('under')});
+  return o ? [...created, ...(o.created || [])] : null;
+}
 // после сохранения: если под кнопки появились пустые черновики, сразу даём их открыть
 function saved(o){
   if (!o.created || !o.created.length) return dlg.close();
@@ -424,26 +533,9 @@ function saved(o){
     + '</div><p class="sub">Кнопки заработают после «Опубликовать». Ответ придёт людям, когда пост написан и включён.</p>', '');
 }
 async function act(b){
-  const v = id => { const e = dlg.querySelector('#' + id); return e ? e.value : undefined; };
-  if (b.dataset.save) {
-    const day = v('fDay');
-    const body = {id:+b.dataset.save, title:v('fTitle'), md:v('fText'), status:v('fStatus')};
-    const once = dlg.querySelector('#fOnce');
-    if (once) { const bad = btCheck(); if (bad) return fail(bad); body.rows = btRows(); body.once = once.checked; }
-    if (day !== undefined) { body.day = day === '' ? -1 : +day; if (day === '0') body.delay = +v('fDelay'); else body.time = v('fTime'); }
-    const o = await send('draft', body);
-    if (o) { await after(); saved(o); }
-  } else if (b.dataset.saveMsg) {
-    const bad = btCheck(); if (bad) return fail(bad);
-    const pid = +b.dataset.pid || 0, created = [];
-    if (pid) {
-      const first = await send('draft', {id:pid, rows:btRows('post')});
-      if (!first) return;
-      // пустые посты уже созданы: запоминаем их, чтобы повторное нажатие не наделало копий
-      for (const c of first.created || []) { const x = BT.find(y => y.src === 'post' && y.type === 'go' && !y.val && y.text.trim().slice(0, 60) === c.text); if (x) x.val = c.id; created.push(c); }
-    }
-    const o = await send('draft', {key:b.dataset.saveMsg, md:v('fText'), rows:btRows('under')});
-    if (o) { await after(); saved({created:[...created, ...(o.created || [])]}); }
+  if (b.dataset.save || b.dataset.saveMsg || b.dataset.saveNames !== undefined) {
+    const created = await save(b);
+    if (created) { await after(); saved({created}); }
   }
   else if (b.dataset.drop) { if (await send('discard', {id:+b.dataset.drop})) { await after(); review(); } }
   else if (b.dataset.dropKey) { if (await send('discard', {key:b.dataset.dropKey})) { await after(); review(); } }
@@ -461,8 +553,12 @@ document.addEventListener('click', e => {
   if (b.dataset.bm !== undefined) btMove(b);
   else if (b.dataset.close !== undefined) close();
   else if (b.dataset.review !== undefined) review();
-  else if (['save', 'saveMsg', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
+  else if (['save', 'saveMsg', 'saveNames', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
   else if (b.dataset.tpl !== undefined) showTpl(b);
+  else if (b.dataset.go !== undefined) goPost(+b.dataset.go);
+  else if (b.dataset.nmf) { const x = dlg.querySelector('#nm-' + b.dataset.nmf); if (x) { x.scrollIntoView({block:'center'}); x.focus(); } }
+  else if (b.dataset.back !== undefined) goBack(b);
+  else if (b.dataset.names !== undefined) openNames();
   else if (b.dataset.rw) rewrite(b);
   else if (b.dataset.post) {
     if (dlg.open && DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Открыть без сохранения'; }
