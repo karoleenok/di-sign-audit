@@ -3,7 +3,7 @@
 import { contentCopy } from './content-copy.js';
 import { isHeld } from './hold.js';
 import { isPayPaused } from './pay.js';
-import { FLOW_STEPS } from './users.js';
+import { FLOW_STEPS, previewStep } from './users.js';
 import { loadMsgs, msgInfo } from './msgs.js';
 import { snapPost, sendPost, loadDocs } from './posts.js';
 import { startContentEdit } from './admin.js';
@@ -80,6 +80,16 @@ async function msgNow(ctx, key) {
   return { raw: raw ? raw.value : null, text: o ? o.text : (i.def || ''), entities: (o && o.entities) || [], media: o && o.media, title: i.title || key };
 }
 
+// кнопки, которые бот ставит на шаге сам: «проигрываем» шаг без поста и своих кнопок и ничего не отправляем
+async function builtinRows(ctx, key) {
+  await loadMsgs(ctx);
+  const got = [];
+  const fake = { ...ctx, userName: 'Имя', _msgx: { ...(ctx._msgx || {}), [key]: {} },
+    tg: { call: async (m, p) => { const kb = p && p.reply_markup && p.reply_markup.inline_keyboard; if (kb) got.push(...kb); return { message_id: 0 }; } } };
+  try { await previewStep(fake, 0, key, { first_name: 'Имя', username: 'ник', track: 'course' }); } catch { return []; }
+  return got.map((row) => row.map((b) => ({ text: b.text })));
+}
+
 async function state(ctx) {
   const copy = await contentCopy(ctx.db, ctx.now);
   const draft = await loadDraft(ctx.db);
@@ -92,7 +102,7 @@ async function state(ctx) {
   const entry = [];
   for (const key of ENTRY) {
     const m = await msgNow(ctx, key);
-    entry.push({ key, links: J(await rawSetting(ctx.db, 'msgx:' + key), {}).links || [], title: m.title, text: m.text, md: toMarkup(m.text, m.entities), lock: lockReason(m.text, m.entities), post: (ctx._msgx && ctx._msgx[key] && ctx._msgx[key].post) || null });
+    entry.push({ key, links: J(await rawSetting(ctx.db, 'msgx:' + key), {}).links || [], title: m.title, text: m.text, md: toMarkup(m.text, m.entities), lock: lockReason(m.text, m.entities), post: (ctx._msgx && ctx._msgx[key] && ctx._msgx[key].post) || null, builtin: await builtinRows(ctx, key) });
   }
   const changes = [];
   const STATUS = { active: 'включён', paused: 'пауза', draft: 'черновик', archived: 'архив' };
