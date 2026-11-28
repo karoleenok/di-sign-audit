@@ -59,6 +59,8 @@ const CONTENT_PROMPT =
   `• картинки, видео или файлы — можно альбомом до 10 штук; подпись к альбому станет текстом поста\n\n` +
   `Когда всё отправишь — нажми «Готово».`;
 const contentKb = kb([[{ text: 'Готово ➜', callback_data: 'w:done' }], [{ text: 'Отмена', callback_data: 'w:cancel' }]]);
+const confirmKb = kb([[{ text: '✅ Сохранить', callback_data: 'w:apply' }], [{ text: '✏️ Переделать', callback_data: 'w:redo' }, { text: 'Отмена', callback_data: 'w:cancel' }]]);
+const askConfirm = (ctx, id, warn) => say(ctx, id, (warn ? '⚠️ ' + warn + '\n\n' : '') + 'Выше предпросмотр. Пока не нажато «Сохранить», пост остаётся прежним.', { reply_markup: confirmKb });
 
 // ---------- команды ----------
 export async function onAdminCommand(ctx, msg, cmd, arg) {
@@ -90,6 +92,12 @@ export async function onAdminMessage(ctx, msg) {
   const id = msg.from.id;
   const s = await getState(ctx, id);
   if (!s.state) return false;
+
+  // прислали ещё что-то вместо «Сохранить» — это новая версия, собираем заново
+  if (s.state === 'w:confirm') {
+    s.state = 'w:content'; s.data = { target: s.data.target, keep: true };
+    await setState(ctx, id, s.state, s.data);
+  }
 
   // картинка к служебному сообщению
   const mediaOf = (m) => m.photo ? { type: 'photo', file_id: m.photo[m.photo.length - 1].file_id } : m.video ? { type: 'video', file_id: m.video.file_id } : m.animation ? { type: 'animation', file_id: m.animation.file_id } : null;
@@ -275,13 +283,47 @@ export async function onAdminCallback(ctx, cq) {
     await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
     return say(ctx, id, 'Начинаем заново. ' + CONTENT_PROMPT);
   }
+  if (data === 'w:redo' || data === 'w:apply') {
+    if (s.state !== 'w:confirm') return say(ctx, id, 'Эта правка уже не ждёт сохранения.');
+    const pid = +d.target.split(':')[1];
+    if (data === 'w:redo') {
+      await setState(ctx, id, 'w:content', { target: d.target, keep: true });
+      return say(ctx, id, 'Пришли новую версию и нажми «Готово».', { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
+    }
+    const live = await ctx.db.first(`SELECT status FROM posts WHERE id = ?`, [pid]);
+    if (!live || live.status === 'archived') { await clearState(ctx, id); return say(ctx, id, 'Пост уже убран в архив или удалён. Ничего не поменяла.'); }
+    const who = await ctx.db.first(`SELECT first_name FROM users WHERE tg_id = ?`, [id]);
+    await snapPost(ctx, pid, id, who && who.first_name);
+    await ctx.db.run(`UPDATE posts SET text = ?, entities = ?, media = ? WHERE id = ?`, [d.post.text, d.post.entities, d.post.media, pid]);
+    await clearState(ctx, id);
+    return showPost(ctx, id, pid, 'Сохранено ✓');
+  }
   if (data === 'w:done') {
+    if (s.state === 'w:confirm') return askConfirm(ctx, id);
     if (s.state !== 'w:content') return say(ctx, id, 'Сначала /new');
     const c = await assemble(ctx, id);
     if (!c.text && c.media === '[]') return say(ctx, id, 'Пока ничего не пришло. Пришли текст или картинку.');
     if (c.extra) await say(ctx, id, `В альбоме максимум 10 вложений — ${c.extra} лишних не войдут.`);
     if (d.target && d.target.startsWith('edit:')) {
       const pid = +d.target.split(':')[1];
+      if (d.keep) {
+        const old = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [pid]);
+        if (!old) { await clearState(ctx, id); return say(ctx, id, 'Пост не найден.'); }
+        const next = { text: c.text || old.text || '', entities: c.text ? c.entities : old.entities || '[]', media: c.media === '[]' ? old.media || '[]' : c.media };
+        let warn;
+        try {
+          warn = (await sendPost(ctx.tg, id, { ...old, ...next }, { uid: id, publicUrl: ctx.publicUrl, docs: await loadDocs(ctx) })).warn;
+        } catch (e) {
+          // остаёмся на сборке: можно прислать исправленный вариант
+          await ctx.db.run(`DELETE FROM draft_parts WHERE admin_id = ?`, [id]);
+          await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
+          return say(ctx, id, 'Telegram не принял такой вариант: ' + e.message + '\nПост не изменён. Пришли другой и нажми «Готово».', { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
+        }
+        await ctx.db.run(`DELETE FROM draft_parts WHERE admin_id = ?`, [id]);
+        await ctx.db.run(`DELETE FROM draft_groups WHERE admin_id = ?`, [id]);
+        await setState(ctx, id, 'w:confirm', { target: d.target, keep: true, post: next });
+        return askConfirm(ctx, id, warn);
+      }
       const who = await ctx.db.first(`SELECT first_name FROM users WHERE tg_id = ?`, [id]);
       await snapPost(ctx, pid, id, who && who.first_name);
       await ctx.db.run(`UPDATE posts SET text = ?, entities = ?, media = ? WHERE id = ?`, [c.text, c.entities, c.media, pid]);
@@ -402,11 +444,13 @@ async function listPosts(ctx, id, archived) {
 }
 
 // из панели: следующее, что админ пришлёт боту (текст, картинки, альбом), заменит содержимое поста — как /new, но для готового поста
-export async function startContentEdit(ctx, id, pid) {
+// keep: правка из новой панели — чего не прислали (картинки или текст), то остаётся прежним
+export async function startContentEdit(ctx, id, pid, { keep } = {}) {
   await clearState(ctx, id);
-  await setState(ctx, id, 'w:content', { target: 'edit:' + pid });
+  await setState(ctx, id, 'w:content', { target: 'edit:' + pid, ...(keep ? { keep: true } : {}) });
   const p = await ctx.db.first(`SELECT title, text FROM posts WHERE id = ?`, [pid]);
   const nm = p ? (p.title || (p.text || '').split('\n')[0] || '#' + pid).slice(0, 50) : '#' + pid;
+  if (keep) return say(ctx, id, `Выше пост «${nm}», как он уходит сейчас.\n\nСкопируй текст, поправь и пришли сюда: форматирование и премиум-эмодзи сохранятся. Потом нажми «Готово» под моим ответом.\n\nПришлёшь только текст — картинки останутся прежними. Только картинки — останется прежний текст.\nСначала покажу предпросмотр: пост поменяется только после «Сохранить».`, { reply_markup: kb([[{ text: 'Отмена', callback_data: 'w:cancel' }]]) });
   return say(ctx, id, `Меняем содержимое поста «${nm}». ` + CONTENT_PROMPT);
 }
 export async function showPost(ctx, id, pid, note) {
