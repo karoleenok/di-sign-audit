@@ -5,7 +5,8 @@ import { isHeld } from './hold.js';
 import { isPayPaused } from './pay.js';
 import { FLOW_STEPS } from './users.js';
 import { loadMsgs, msgInfo } from './msgs.js';
-import { snapPost } from './posts.js';
+import { snapPost, sendPost, loadDocs } from './posts.js';
+import { startContentEdit } from './admin.js';
 import { cleanButtons } from './panel-api.js';
 import { toMarkup, fromMarkup, lockReason } from './fmt2.js';
 
@@ -277,6 +278,19 @@ async function revert(ctx) {
   return ok();
 }
 
+// «Изменить в боте»: присылаем админу пост как есть и ждём от него новую версию (так сохраняются премиум-эмодзи)
+async function rewrite(ctx, body, user) {
+  const p = await ctx.db.first(`SELECT * FROM posts WHERE id = ?`, [Number(body.id)]);
+  if (!p) return fail('Пост не найден', 404);
+  if (p.status === 'archived') return fail('Пост в архиве: сначала верните его в старой панели');
+  if (p.fork) return fail('Это развилка по веткам: она меняется в старой панели');
+  try {
+    if ((p.text || '').trim() || J(p.media, []).length) await sendPost(ctx.tg, user.id, p, { uid: user.id, publicUrl: ctx.publicUrl, docs: await loadDocs(ctx) });
+    await startContentEdit(ctx, user.id, p.id, { keep: true });
+  } catch (e) { return fail('Не получилось написать в бот. Откройте чат с ботом и попробуйте ещё раз.'); }
+  return ok();
+}
+
 export async function panel2(ctx, method, path, body, user) {
   if (path === '/v2' && method === 'GET') return ok(await state(ctx));
   if (method !== 'POST') return fail('Не найдено', 404);
@@ -287,6 +301,7 @@ export async function panel2(ctx, method, path, body, user) {
     await saveDraft(ctx.db, d);
     return ok();
   }
+  if (path === '/v2/rewrite') return rewrite(ctx, body, user);
   if (path === '/v2/publish') return publish(ctx, user);
   if (path === '/v2/revert') return revert(ctx);
   return fail('Не найдено', 404);
