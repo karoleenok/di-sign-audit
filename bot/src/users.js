@@ -221,8 +221,8 @@ export async function loadFlow(ctx) {
 export async function consentView(ctx) {
   const d = await loadDocs(ctx);
   const rows = [];
-  if (d.policy) rows.push([{ text: '📄 Политика обработки данных', url: d.policy }]);
-  if (d.consent) rows.push([{ text: '📄 Текст согласия', url: d.consent }]);
+  if (d.policy) rows.push([{ text: await btn(ctx, 'consentDocPolicy'), url: d.policy }]);
+  if (d.consent) rows.push([{ text: await btn(ctx, 'consentDocConsent'), url: d.consent }]);
   rows.push([{ text: await btn(ctx, 'consentPdBtn'), callback_data: 'c:pd' }]);
   const vars = { ...(await docVars(ctx)), ...(d.policy ? { политика: '' } : {}), ...(d.consent ? { согласие: '' } : {}) };
   return { vars, extra: { link_preview_options: { is_disabled: true }, reply_markup: kb(rows) } };
