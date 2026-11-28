@@ -23,6 +23,7 @@ export function keyboard(post, uid, publicUrl, docs) {
     if (b.pay) return { text: b.text, callback_data: post.id ? `buy:${post.id}:${ri}-${bi}` : `pp:${{ curator: 'prof', mentor: 'rector', prof: 'prof', rector: 'rector' }[b.pay] || 'all'}` };
     if (b.lead) return { text: b.text, callback_data: post.id ? `ld:p:${post.id}` : 'ld:x' };
     if (b.fb) return { text: b.text, callback_data: 'fb:p' };
+    if (b.pick) return { text: b.text, callback_data: `tp:${b.pick}` };
     if (b.app) return publicUrl ? { text: b.text, web_app: { url: publicUrl + '/app' } } : null;
     if (b.video) return publicUrl && post.id ? { text: b.text, web_app: { url: `${publicUrl}/watch/${post.id}/${ri}-${bi}` } } : null;
     if (b.file && b.file.type !== 'link') return { text: b.text, callback_data: post.id ? `fl:${post.id}:${ri}-${bi}` : 'fl:x' };
