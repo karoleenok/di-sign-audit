@@ -9,7 +9,7 @@ import { isAdmin, envAdmins, onAdminCommand, onAdminMessage, onAdminCallback } f
 import { sendPost, dueUsers, recordDeliveries, loadDocs, isStreamPost, loadCohorts } from './posts.js';
 import { btn } from './msgs.js';
 import { onPayCallback, payAdminCommand, sendOffer, payReturned, payEntry } from './pay.js';
-import { loadCfg, MENU_TEXT } from './appcfg.js';
+import { loadCfg, appText } from './appcfg.js';
 import { isHeld } from './hold.js';
 
 export function makeCtx({ db, env, publicUrl, fetchFn, now }) {
@@ -154,7 +154,8 @@ async function runTick(ctx, budget, queryBudget) {
 // Зовём при каждом запуске бота и при смене «показывать всем»: ничего вручную делать не надо.
 // Админам кнопка есть всегда. Остальным она личная: появляется, когда человек выбрал трек и аппка открыта (см. userMenu).
 export async function syncMenu(ctx) {
-  const btnOf = () => ({ type: 'web_app', text: MENU_TEXT, web_app: { url: ctx.publicUrl + '/app' } });
+  const menuText = await appText(ctx, 'course');
+  const btnOf = () => ({ type: 'web_app', text: menuText, web_app: { url: ctx.publicUrl + '/app' } });
   await ctx.tg.call('setMyCommands', { commands: await userCommands(ctx) });
   await ctx.tg.call('setChatMenuButton', { menu_button: { type: 'commands' } }).catch(() => {});
   const admins = [...new Set([...envAdmins(ctx.env), ...(await ctx.db.all(`SELECT tg_id FROM admins`)).map((r) => r.tg_id)])];
