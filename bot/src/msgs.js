@@ -32,6 +32,10 @@ export const MSG = {
   consentPd: ['consent', 'Просьба о согласии на обработку данных',
     'Чтобы присылать материалы, нам нужно твоё согласие на обработку персональных данных: имя, ник и id в Telegram, телефон или почта (если оставишь), ответы на вопросы бота и отзывы.\n\nПолитика обработки данных: {политика}\nТекст согласия: {согласие}', ['политика', 'согласие']],
   consentPdBtn: ['consent', 'Кнопка согласия', 'Даю согласие', [], true],
+  consentDocPolicy: ['consent', 'Кнопка, открывающая политику', '📄 Политика обработки данных', [], true],
+  consentDocConsent: ['consent', 'Кнопка, открывающая текст согласия', '📄 Текст согласия', [], true],
+  appBtnBonus: ['hello', 'Кнопка кабинета, когда ветка выбрана (под сообщением и у строки ввода)', 'Бонусы', [], true],
+  appBtnAudit: ['hello', 'Кнопка кабинета без ветки (под сообщением и у строки ввода)', 'Пройти аудит', [], true],
   consentThanks: ['consent', 'Всплывающее «спасибо» после согласия', 'Спасибо! ✅', []],
 
   askLevel: ['level', 'Вопрос про уровень', 'Где ты сейчас в дизайне?', []],
@@ -160,6 +164,14 @@ export const msgInfo = (key) => {
   return { key, group: m[0], title: m[1], def: m[2], vars: plain ? m[3] : [...new Set(['имя', ...m[3]])], button: !!m[4], plain, limit: m[4] ? 64 : limitOf(key) };
 };
 
+// все кнопки бота: их надписи правятся в панели
+export const buttonKeys = () => Object.keys(MSG).filter((k) => MSG[k][4]).map((k) => ({ key: k, title: MSG[k][1], group: (MSG_GROUPS.find((g) => g[0] === MSG[k][0]) || [])[1] || '', def: MSG[k][2], vars: MSG[k][3] }));
+// надпись кнопки кабинета видна и у строки ввода: после правки переставляем её людям
+export const APP_BTNS = ['appBtnBonus', 'appBtnAudit'];
+export function refreshAppMenu(ctx) {
+  import('./appcfg.js').then((m) => m.allUsersMenu({ ...ctx, _msgs: null, _msgx: null })).catch((e) => console.error('menu users', e));
+}
+
 // Все правки из базы — одним запросом на обновление
 export async function loadMsgs(ctx) {
   if (ctx._msgs) return ctx._msgs;
@@ -259,7 +271,7 @@ export async function saveMsgExtra(ctx, key, { delay, links, post } = {}) {
 
 // Встроенные кнопки шага: что можно скрыть и какая кнопка какой callback отдаёт
 export const CB_BTN = { 'c:pd': 'consentPdBtn', 'c:ads:1': 'consentAdsYes', 'c:ads:0': 'consentAdsNo', 'ct:tg': 'contactTg', 'ct:phone': 'contactPhone', 'ct:email': 'contactEmail', 'fb:yes': 'fbYes', 'fb:no': 'fbNo', 'n:ok': 'nameOk', 'tr:course': 'trackCourse', 'tr:mat': 'trackMat', 'tc:ok': 'trackConfirmBtn', 'tc:chg': 'trackChangeBtn' };
-const NO_HIDE = ['consentPdBtn', 'consentAdsYes', 'consentAdsNo', 'trackConfirmBtn', 'trackChangeBtn']; // без них нет согласия — прятать нельзя
+const NO_HIDE = ['appBtnBonus', 'appBtnAudit', 'consentDocPolicy', 'consentDocConsent', 'consentPdBtn', 'consentAdsYes', 'consentAdsNo', 'trackConfirmBtn', 'trackChangeBtn']; // без них нет согласия — прятать нельзя
 const BTN_GROUPS = [['contactTg', 'contactPhone', 'contactEmail'], ['fbYes', 'fbNo'], ['trackCourse', 'trackMat'], ['trackConfirmBtn', 'trackChangeBtn']];
 // служебные ответы, которые можно выключить (остальные нужны для закона и работы бота)
 export const OFFABLE = ['adsYes', 'unknown', 'leadThanks', 'leadAgain', 'adsNo', 'fbThanks', 'fbNoBonus', 'noGift'];
@@ -426,6 +438,7 @@ export async function saveMsg(ctx, key, text, entities, media) {
   await ctx.db.run(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, ['msg:' + key, JSON.stringify(v)]);
   if (ctx._msgs) ctx._msgs[key] = v;
   if (isProfile(key)) await applyProfile(ctx, key);
+  if (APP_BTNS.includes(key)) refreshAppMenu(ctx);
   return v;
 }
 // Поставить / убрать картинку, текст оставить как есть
@@ -441,6 +454,7 @@ export async function resetMsg(ctx, key) {
   await ctx.db.run(`DELETE FROM settings WHERE key = ?`, ['msg:' + key]);
   if (ctx._msgs) delete ctx._msgs[key];
   if (isProfile(key)) await applyProfile(ctx, key);
+  if (APP_BTNS.includes(key)) refreshAppMenu(ctx);
 }
 
 // ---------- профиль бота в Telegram ----------
