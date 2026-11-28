@@ -49,6 +49,7 @@ main{padding-bottom:120px}
 .ownh{margin-bottom:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.ownh>div{min-width:0;overflow-wrap:anywhere}.ownh b,.ownh span{display:block}.ownh .chip{flex:none;min-height:44px}
 .tpl{border:1px dashed var(--line);border-radius:14px;padding:12px;margin-top:10px}
 .btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn.wide{display:block;width:100%;margin:12px 0 6px}
 .df{position:sticky;bottom:0;gap:8px;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px}.df .btn{flex:1 1 auto;padding-left:8px;padding-right:8px}
 textarea,select,dialog input{display:block;width:100%;max-width:none;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px;margin-top:4px;color:var(--ink);font:inherit;font-size:16px}
 textarea{resize:vertical;min-height:160px}select{min-height:44px}
@@ -293,6 +294,24 @@ function btCheck(){
   }
   return '';
 }
+// правка в чате с ботом: только там можно набрать премиум-эмодзи
+const rwBtn = p => p.status === 'archived' || p.fork ? '' : `<button type="button" class="btn ghost wide" data-rw="${p.id}">Изменить в боте</button><div class="sub">Пост придёт в чат: там можно менять текст с премиум-эмодзи. Перед сохранением бот покажет предпросмотр.</div>`;
+function tgClose(){
+  const msg = {eventType:'web_app_close', eventData:''};
+  try {
+    if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(msg.eventType, '""');
+    else if (window.external && 'notify' in window.external) window.external.notify(JSON.stringify(msg));
+    else if (window.parent !== window) window.parent.postMessage(JSON.stringify(msg), 'https://web.telegram.org');
+  } catch (e) {}
+}
+async function rewrite(b){
+  if (DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Отправить без сохранения правок'; return; }
+  const id = +b.dataset.rw;
+  if (!await send('rewrite', {id})) return;
+  sheet('Пост уже в боте', '<p>Откройте чат с ботом, пришлите новую версию и нажмите «Готово». Бот покажет предпросмотр, после него нажмите «Сохранить».</p>'
+    + (D.draft.posts[id] ? '<p class="warn">У этого поста есть правка в черновике панели. После изменения в боте уберите её и сделайте заново.</p>' : ''), '');
+  setTimeout(tgClose, 900);
+}
 // наш пост, который уходит вместо шаблона: так, как его увидит человек
 function ownPost(p){
   return (D.draft.posts[p.id] ? '<p class="warn">У поста есть неопубликованная правка. Здесь то, что уходит сейчас.</p>' : '')
@@ -300,6 +319,7 @@ function ownPost(p){
     + (p.photos.length ? `<div class="strip">${p.photos.map(f => `<img class="big" data-fid="${esc(f)}" alt="">`).join('')}</div>` : '')
     + `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div>`
     + (p.media.some(t => t !== 'photo') ? `<div class="sub">${media(p)}</div>` : '')
+    + rwBtn(p)
     + (p.b.length ? `<h2>Кнопки поста</h2><div class="links">${outgoing(p)}</div>` : '');
 }
 function openStep(key){
@@ -330,7 +350,7 @@ function open(id){
   if (arch) h += `<div class="text">${esc(p.text) || '<span class="sub">без текста</span>'}</div><p class="warn">Пост в архиве: здесь он только для просмотра.</p>`;
   else {
     if (D.repl.some(r => r.post === id) && p.status !== 'active') h += '<p class="warn">Этот пост уходит вместо служебного сообщения, даже когда он на паузе.</p>';
-    h += field('Название для списка (люди не видят)', 'fTitle', `<input id="fTitle" maxlength="80" value="${esc(now.title)}">`) + area(md, info.lock);
+    h += field('Название для списка (люди не видят)', 'fTitle', `<input id="fTitle" maxlength="80" value="${esc(now.title)}">`) + area(md, info.lock) + rwBtn(p);
     if (timed) h += `<div class="two">${field('День (0 — день входа)', 'fDay', `<input id="fDay" type="number" inputmode="numeric" min="0" max="365" value="${now.day}">`)}
       <div id="atTime">${field('Время по Москве', 'fTime', `<input id="fTime" type="time" value="${esc(now.time || '11:00')}">`)}</div>
       <div id="atDelay">${field('Через сколько минут', 'fDelay', `<input id="fDelay" type="number" inputmode="numeric" min="0" value="${now.delay}">`)}</div></div>`;
@@ -405,6 +425,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.review !== undefined) review();
   else if (['save', 'saveMsg', 'drop', 'dropKey', 'publish', 'revert'].some(k => b.dataset[k] !== undefined)) act(b);
   else if (b.dataset.tpl !== undefined) showTpl(b);
+  else if (b.dataset.rw) rewrite(b);
   else if (b.dataset.post) {
     if (dlg.open && DIRTY && b.dataset.sure === undefined) { b.dataset.sure = '1'; b.textContent = 'Открыть без сохранения'; }
     else open(+b.dataset.post);
